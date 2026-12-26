@@ -1111,6 +1111,9 @@ public static class Hce600GlobalGraphPreflight
         int exhaustiveConfig2 = exhaustiveCrossTask.Count(x =>
             edgeByPair.TryGetValue(PairKey(x.FrameIdA, x.FrameIdB), out var edge) &&
             edge.InlierCount > 0 && edge.ColmapConfig == 2);
+        int exhaustiveFundamentalConnectivity = exhaustiveCrossTask.Count(x =>
+            edgeByPair.TryGetValue(PairKey(x.FrameIdA, x.FrameIdB), out var edge) &&
+            Hce600GlobalGraphPartitioner.IsConnectivityEligibleEdge(edge) && edge.ColmapConfig == 3);
         int exhaustiveStrongAngle = exhaustiveCrossTask.Count(x =>
             edgeByPair.TryGetValue(PairKey(x.FrameIdA, x.FrameIdB), out var edge) &&
             edge.InlierCount > 0 && edge.ColmapConfig == 2 &&
@@ -1130,6 +1133,8 @@ public static class Hce600GlobalGraphPreflight
         report.AppendLine("Cross-ImageTask Spatial Exhaustive pairs by ΔH band: " +
             string.Join("; ", exhaustiveHeightBands.Select(x => x.Item1 + "=" + x.Item2.ToString(CultureInfo.InvariantCulture))));
         report.AppendLine($"Cross-ImageTask Spatial Exhaustive geometry: verified={exhaustiveVerified:N0}; config=2={exhaustiveConfig2:N0}; config=2 with angle >=3°={exhaustiveStrongAngle:N0}.");
+        report.AppendLine("Cross-ImageTask config=3 Fundamental connectivity pairs (inliers >=25): " +
+            exhaustiveFundamentalConnectivity.ToString("N0", CultureInfo.InvariantCulture));
         report.AppendLine("Cross-ImageTask Spatial Exhaustive candidate radius: plan-view E/N only; configured default 55 m (allowed calibration range 45-60 m); no ΔH/yaw/pHash/degree veto.");
         report.AppendLine("Frames with missing/invalid E/N (not eligible for Cross-ImageTask Spatial Exhaustive): " +
             framesWithoutPlanCoordinates.ToString("N0", CultureInfo.InvariantCulture));

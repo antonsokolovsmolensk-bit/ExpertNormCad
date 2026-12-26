@@ -327,3 +327,17 @@ Build 2047 (run `50516862533`) завершился ошибкой компил�
 Источники: [COLMAP FAQ — Reconstruction with pose priors and Geo-registration](https://github.com/colmap/colmap/blob/4.1.1/doc/faq.rst), [COLMAP 4.1.1 pose_prior.h](https://github.com/colmap/colmap/blob/4.1.1/src/colmap/geometry/pose_prior.h), [COLMAP 4.1.1 database_sqlite.cc](https://github.com/colmap/colmap/blob/4.1.1/src/colmap/scene/database_sqlite.cc).
 
 Следующий этап разработки: после camera/image registration и формирования стабильной database.db добавить в неё корректные CARTESIAN priors с координатами МСК-25 зона 1 PRIN-VLVS и подтверждённой covariance; запускать mapper с priors и проверять, что выходная модель действительно находится в целевой системе. Не считать текущий CSV сам по себе подключённым COLMAP prior.
+
+
+## Актуализация 26.12.2026 — Global Graph connectivity gate
+
+Полевой запуск #507 на объекте «Багратиона_2412» (Balanced, AMD Ryzen 5 5000U) подтвердил быстрый Resume/Top-Up, успешную запись 6 342 BlockAssignments без FOREIGN KEY error и выгрузку FRAMES/EDGES. Gate остановил Mapper из-за доли главной компоненты 33,41% при 6 229 кадрах.
+
+Топология Global Graph и геометрическая опора теперь разделяются:
+
+- Для связности компонент и назначения Primary/Context допускаются COLMAP config=2 с углом >=1,0° (если угол отсутствует, прежнее поведение сохраняется) и config=3 UNCALIBRATED/Fundamental только при >=25 inliers.
+- config=3 используется исключительно как топологический мост. Он не подтверждает масштаб, калиброванную триангуляцию или независимое 3D-направление.
+- Для строгой геометрической опоры остаётся config=2 с triangulation angle >=3,0° и прежние baseline/направленные критерии. Gate не отключается и не получает искусственный PASS.
+- Mapper запускается только если фактические критерии связности и качества выполнены. Если граф после расширения топологии всё ещё распадается, запуск должен остановиться и предоставить полный отчёт, а не отбрасывать слабые кадры молча.
+
+База Global Graph и COLMAP из run `20261226_033404_567_41a8b475` — защищённый источник Resume/Top-Up. Её не удалять, не изменять вручную и не пересоздавать; повторный запуск обязан проверить точную инвентаризацию кадров и использовать существующие SIFT/geometry.

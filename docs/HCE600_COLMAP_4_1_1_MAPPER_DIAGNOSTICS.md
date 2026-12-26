@@ -63,3 +63,14 @@
 5. проверить registered images, sparse reprojection QA; только затем рассматривать OpenMVS.
 
 До такой реальной проверки исправление считается обоснованным программным/схемным исправлением, но не доказательством, что все причины неудачной реконструкции устранены.
+
+
+## 26.12.2026 — Global Graph: Fundamental topology vs calibrated scale support
+
+Реальный запуск #507 на «Багратиона_2412»: 6 229 валидных кадров; 301 268 уникальных candidate pairs; 36 858 verified pairs; config=2 — 29 271; config=2 с angle >=3° — 17 827; connected components — 182; largest — 2 081 кадр (33,41%); Gate FAIL по MAIN_COMPONENT_SHARE.
+
+Важное уточнение по коду COLMAP 4.1.1: config=3 — uncalibrated Fundamental geometry, а не calibrated triangulation. Поэтому её можно использовать для топологии только с минимальным числом inliers (25), но нельзя засчитывать как подтверждение масштаба. config=2 рёбра с углами 1,0–2,8° остаются полезными для связности, но не проходят строгую >=3° оценку независимых направлений и межпроходной опоры.
+
+Топология и block assignment используют общий предикат: config=2 angle >=1,0° (или angle unavailable, без регрессии старого поведения) либо config=3 с inliers >=25. Качество масштаба остаётся отдельным строгим gate: config=2 + angle >=3,0° + существующие baseline/independent-direction условия. Нельзя отключать Gate или запускать Mapper при его FAIL.
+
+Диагностический ZIP должен всегда содержать свежие `photogrammetry/HCE600/HCE600_GLOBAL_GRAPH_GATE.txt`, `HCE600_GLOBAL_GRAPH_FRAMES.csv` и `HCE600_GLOBAL_GRAPH_EDGES.csv` из точного latest run. Manifest `SessionLogs/HCE600/latest-run.json` связывает ZIP с runId и путями отчётов.

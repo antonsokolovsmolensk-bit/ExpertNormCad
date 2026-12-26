@@ -2421,3 +2421,14 @@ Commits: production `e1b4109fcc1f088f9775eae85327d52ae58faca3`; regression `75ec
 - Moved organization name, signer, drilling rate and Seafile server URL/e-mail login plus connection test into a separate collapsed-by-default “Организация, документы и сервер Seafile” section.
 - The existing Normatives library and NormativeMappingWindow remain dedicated to SP/GOST rules and verified normative mappings. XYZ source templates and server credentials are not normative records and were intentionally not moved there.
 - Existing settings properties, save flow and connection-test handler are retained; this is a UI grouping change only. Verify by Windows build and manually opening/saving both expanded sections before packaging.
+
+
+## 26.12.2026 — HCE600 Global Graph topology + diagnostics ZIP; объединённый выпуск
+
+- Владелец предоставил точные метрики реального запуска #507 / run `20261226_033404_567_41a8b475`: 6 229 валидных кадров; 301 268 unique candidate pairs; 36 858 verified pairs; 29 271 config=2; 17 827 config=2 с углом >=3°; 4 164 кадров с >=2 независимыми 3D links (66,85%); 182 компонента; largest component 2 081 (33,41%); 4 148 кадров вне главной компоненты; 211 Primary/Context blocks. Gate FAIL по MAIN_COMPONENT_SHARE<98%.
+- Кодовый разбор: текущая топология уже объединяет все config=2 с inliers>0, без углового порога. Порог 3° применяется к независимым направлениям и interpass scale-support. config=3 Fundamental ранее не входил в topology и block partition.
+- План реализации: config=2 для топологии — угол >=1° или отсутствующий угол; config=3 Fundamental — inliers>=25 только для топологии и назначения блоков. Строгий config=2 + angle>=3° остаётся неизменным для independent-direction/scale gate. Mapper gate не обходится и не форсируется.
+- Диагностическая выгрузка: добавить актуальный run manifest и обязательное включение трёх файлов последнего Global Graph run: `HCE600_GLOBAL_GRAPH_GATE.txt`, `HCE600_GLOBAL_GRAPH_FRAMES.csv`, `HCE600_GLOBAL_GRAPH_EDGES.csv`. Обязательные файлы обходят общий лимит 8 MiB/файл и 32 MiB для вторичных артефактов; общий размер ZIP остаётся под существующим верхним ограничением 80 MiB.
+- Защита данных: run #507, его `hce600_global_graph.sqlite` и COLMAP `database.db` не модифицировать/удалять. Следующий run использует безопасный exact-inventory Resume/Top-Up; новые graph assignments и отчёты создаются отдельно. Источники HCE600 read-only.
+- Сборка: Traffic и UI остаются частью той же рабочей ветки. Предыдущий Windows CI #3475 на SHA `d6675a85b758ab9d3ca1c19369d8fbf21e9136d7` — success. После текущих изменений требуется новый Windows CI; единый feature prerelease публиковать только после зелёного CI точного SHA.
+- Статус на момент записи: код/регрессии/документация подготовлены к commit; новый CI и release ещё не запущены/не подтверждены.

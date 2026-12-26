@@ -48,7 +48,24 @@ public static class Hce600GlobalGraphPartitioner
         double MinTriangulationAngleDegrees = 3.0,
         double MinInterpassBaselineMeters = 2.5,
         double MaxInterpassBaselineMeters = 15.0,
-        double MinIndependentDirectionAngleDegrees = 5.0);
+        double MinIndependentDirectionAngleDegrees = 5.0,
+        double MinConnectivityTriangulationAngleDegrees = 1.0,
+        int MinFundamentalInliersForConnectivity = 25);
+
+    public static bool IsConnectivityEligibleEdge(GateEdge edge,
+        double minConnectivityAngleDegrees = 1.0, int minFundamentalInliers = 25)
+    {
+        if (edge.InlierCount <= 0) return false;
+        if (edge.ColmapConfig == 2)
+            return !edge.TriangulationAngleDeg.HasValue ||
+                (double.IsFinite(edge.TriangulationAngleDeg.Value) &&
+                 edge.TriangulationAngleDeg.Value >= minConnectivityAngleDegrees);
+
+        // COLMAP config=3 is uncalibrated Fundamental geometry. It can bridge
+        // graph topology after a conservative inlier floor, but never contributes
+        // to calibrated scale / independent-direction support.
+        return edge.ColmapConfig == 3 && edge.InlierCount >= minFundamentalInliers;
+    }
 
     public sealed record IsolatedFrame(string FrameId, string Reason);
 
@@ -60,7 +77,8 @@ public static class Hce600GlobalGraphPartitioner
         int FramesWithTwoIndependentLinks, double IndependentFrameShare,
         int ConnectedComponents, int LargestComponentFrames,
         double LargestComponentShare, IReadOnlyList<IsolatedFrame> IsolatedFrames,
-        IReadOnlyList<string> FailedRules);
+        IReadOnlyList<string> FailedRules, int ConnectivityPairCount,
+        int FundamentalConnectivityPairCount);
 
     private sealed class SuperNode
     {
@@ -294,6 +312,11 @@ public static class Hce600GlobalGraphPartitioner
         var frameById = frames.ToDictionary(x => x.FrameId, StringComparer.Ordinal);
         GateEdge[] verified = allEdges.Where(x => x.InlierCount > 0).ToArray();
         GateEdge[] config2 = verified.Where(x => x.ColmapConfig == 2).ToArray();
+        GateEdge[] config3Fundamental = verified.Where(x => x.ColmapConfig == 3 &&
+            x.InlierCount >= o.MinFundamentalInliersForConnectivity).ToArray();
+        GateEdge[] connectivityEdges = verified.Where(x =>
+            IsConnectivityEligibleEdge(x, o.MinConnectivityTriangulationAngleDegrees,
+                o.MinFundamentalInliersForConnectivity)).ToArray();
         GateEdge[] sufficientAngle = config2.Where(x =>
             x.TriangulationAngleDeg.HasValue && double.IsFinite(x.TriangulationAngleDeg.Value) &&
             x.TriangulationAngleDeg.Value >= o.MinTriangulationAngleDegrees).ToArray();
@@ -311,12 +334,14 @@ public static class Hce600GlobalGraphPartitioner
         var union = new UnionFind();
         foreach (GateFrame frame in frames) { cancellationToken.ThrowIfCancellationRequested(); union.Add(frame.FrameId); }
 
-        // All verified config=2 edges define topology; >=3 degrees is a separate
-        // quality gate for independent links and strong inter-pass pair locks.
-        int scannedConfig2 = 0;
-        foreach (GateEdge edge in config2)
+        // Topology accepts calibrated config=2 at >=1 degree (or with unavailable
+        // angle for backward compatibility) and config=3 Fundamental only at >=25
+        // inliers. The >=3 degree calibrated subset below remains strict quality
+        // evidence for independent directions and inter-pass scale support.
+        int scannedConnectivity = 0;
+        foreach (GateEdge edge in connectivityEdges)
         {
-            if ((++scannedConfig2 & 2047) == 0) cancellationToken.ThrowIfCancellationRequested();
+            if ((++scannedConnectivity & 2047) == 0) cancellationToken.ThrowIfCancellationRequested();
             if (!frameById.ContainsKey(edge.FrameA) || !frameById.ContainsKey(edge.FrameB)) continue;
             graphDegree[edge.FrameA]++;
             graphDegree[edge.FrameB]++;
@@ -403,7 +428,7 @@ public static class Hce600GlobalGraphPartitioner
                 continue;
             string reason = graphDegree[frame.FrameId] == 0
                 ? (verifiedLinkedFrames.Contains(frame.FrameId)
-                    ? "NO_CALIBRATED_CONFIG2_LINK" : "NO_VERIFIED_INLIER_LINK")
+                    ? "NO_CONNECTIVITY_ELIGIBLE_LINK" : "NO_VERIFIED_INLIER_LINK")
                 : "OUTSIDE_MAIN_COMPONENT";
             isolated.Add(new IsolatedFrame(frame.FrameId, reason));
         }
@@ -422,7 +447,7 @@ public static class Hce600GlobalGraphPartitioner
             verified.Length, config2.Length, config2AllCandidates, config2VerifiedShare,
             sufficientAngle.Length, angleShare, interpassPairs, framesWithTwo,
             independentShare, componentGroups.Length, largest, largestShare,
-            isolated, failures);
+            isolated, failures, connectivityEdges.Length, config3Fundamental.Length);
     }
 
     private static GraphEdge[] SelectTopKEdgesPerEndpoint(IEnumerable<GraphEdge> source, int topK, CancellationToken token)

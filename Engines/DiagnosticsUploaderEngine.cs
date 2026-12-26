@@ -461,23 +461,32 @@ namespace ExpertNormCAD.Engines
             report.AppendLine("# HCE600 / COLMAP / OpenMVS diagnostic artifacts");
             if (!File.Exists(manifestPath))
             {
-                report.AppendLine("Latest HCE600 run manifest was not found.");
+                report.AppendLine("Latest HCE600 run manifest was not found. The Global Graph runner now writes this manifest after every completed preflight.");
                 string missingDir = Path.Combine(workDir, "photogrammetry", "HCE600");
                 Directory.CreateDirectory(missingDir);
                 File.WriteAllText(Path.Combine(missingDir, "collection-manifest.md"), report.ToString(), new UTF8Encoding(true));
                 return;
             }
 
-            string outputRoot;
+            string outputRoot = string.Empty, runRoot = string.Empty, reportPath = string.Empty;
+            string framesCsvPath = string.Empty, edgesCsvPath = string.Empty, runId = string.Empty;
             try
             {
                 using var json = JsonDocument.Parse(File.ReadAllText(manifestPath, Encoding.UTF8));
-                outputRoot = json.RootElement.GetProperty("outputRoot").GetString() ?? string.Empty;
+                JsonElement root = json.RootElement;
+                string ReadString(string name) =>
+                    root.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String
+                        ? value.GetString() ?? string.Empty : string.Empty;
+                outputRoot = ReadString("outputRoot");
+                runRoot = ReadString("runRoot");
+                reportPath = ReadString("reportPath");
+                framesCsvPath = ReadString("framesCsvPath");
+                edgesCsvPath = ReadString("edgesCsvPath");
+                runId = ReadString("runId");
             }
             catch (Exception ex)
             {
-                report.AppendLine("Cannot read latest-run.json: " + ex.Message);
-                outputRoot = string.Empty;
+                report.AppendLine("Cannot read latest-run.json: " + ex);
             }
 
             const long totalBudget = 32L * 1024 * 1024;
@@ -488,11 +497,63 @@ namespace ExpertNormCAD.Engines
             File.WriteAllText(Path.Combine(targetRoot, "latest-run.json"),
                 SanitizeText(File.ReadAllText(manifestPath, Encoding.UTF8)), new UTF8Encoding(true));
             report.AppendLine("Source output directory: " + outputRoot);
+            report.AppendLine("Latest Global Graph run: " + (string.IsNullOrWhiteSpace(runId) ? "(not specified)" : runId));
+
+            if (!Directory.Exists(runRoot) && !string.IsNullOrWhiteSpace(reportPath) && File.Exists(reportPath))
+                runRoot = Path.GetDirectoryName(reportPath) ?? string.Empty;
+            if (!Directory.Exists(runRoot) && Directory.Exists(outputRoot))
+            {
+                string runsDirectory = Path.Combine(outputRoot, "_GLOBAL_GRAPH_RUNS");
+                if (Directory.Exists(runsDirectory))
+                    runRoot = Directory.GetDirectories(runsDirectory)
+                        .OrderByDescending(Directory.GetLastWriteTimeUtc).FirstOrDefault() ?? string.Empty;
+            }
+
+            var requiredSourcePaths = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (Directory.Exists(runRoot))
+            {
+                report.AppendLine("Selected Global Graph run directory: " + runRoot);
+                var requiredRunFiles = new[]
+                {
+                    (Name: "HCE600_GLOBAL_GRAPH_GATE.txt", Path: reportPath),
+                    (Name: "HCE600_GLOBAL_GRAPH_FRAMES.csv", Path: framesCsvPath),
+                    (Name: "HCE600_GLOBAL_GRAPH_EDGES.csv", Path: edgesCsvPath)
+                };
+                foreach (var item in requiredRunFiles)
+                {
+                    string source = !string.IsNullOrWhiteSpace(item.Path) && File.Exists(item.Path)
+                        ? item.Path : Path.Combine(runRoot, item.Name);
+                    if (!File.Exists(source))
+                    {
+                        report.AppendLine("- REQUIRED MISSING " + item.Name + " (expected in latest Global Graph run)");
+                        continue;
+                    }
+                    try
+                    {
+                        string destination = Path.Combine(targetRoot, item.Name);
+                        CopySanitizedTextFile(source, destination);
+                        requiredSourcePaths.Add(Path.GetFullPath(source));
+                        long size = new FileInfo(source).Length;
+                        copied += size;
+                        report.AppendLine("- REQUIRED INCLUDED " + item.Name + " (" + size + " bytes; latest run)");
+                    }
+                    catch (Exception ex)
+                    {
+                        report.AppendLine("- REQUIRED ERROR " + item.Name + ": " + ex);
+                    }
+                }
+            }
+            else
+            {
+                report.AppendLine("Latest Global Graph run directory is not available: " + runRoot);
+            }
+
             if (Directory.Exists(outputRoot))
             {
                 foreach (string file in Directory.EnumerateFiles(outputRoot, "*", SearchOption.AllDirectories)
                     .Where(f => new[] { ".log", ".csv", ".json", ".txt" }
                         .Contains(Path.GetExtension(f), StringComparer.OrdinalIgnoreCase))
+                    .Where(f => !requiredSourcePaths.Contains(Path.GetFullPath(f)))
                     .OrderByDescending(File.GetLastWriteTimeUtc))
                 {
                     try
@@ -503,11 +564,11 @@ namespace ExpertNormCAD.Engines
                         if (copied + info.Length > totalBudget) { report.AppendLine("- SKIPPED " + relative + ": 32 MiB HCE600 budget reached"); continue; }
                         string target = Path.Combine(targetRoot, relative);
                         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                        File.WriteAllText(target, SanitizeText(File.ReadAllText(file, Encoding.UTF8)), new UTF8Encoding(true));
+                        CopySanitizedTextFile(file, target);
                         copied += info.Length;
                         report.AppendLine("- INCLUDED " + relative + " (" + info.Length + " bytes)");
                     }
-                    catch (Exception ex) { report.AppendLine("- ERROR " + Path.GetFileName(file) + ": " + ex.Message); }
+                    catch (Exception ex) { report.AppendLine("- ERROR " + Path.GetFileName(file) + ": " + ex); }
                 }
 
                 foreach (string ply in Directory.EnumerateFiles(outputRoot, "*.ply", SearchOption.AllDirectories))
@@ -522,8 +583,20 @@ namespace ExpertNormCAD.Engines
                 }
             }
             else report.AppendLine("HCE600 output directory is not available: " + outputRoot);
+
             report.AppendLine("Copied diagnostic bytes: " + copied);
+            report.AppendLine("Required Global Graph reports are copied outside the generic 8 MiB per-file / 32 MiB total budget.");
             File.WriteAllText(Path.Combine(targetRoot, "collection-manifest.md"), report.ToString(), new UTF8Encoding(true));
+        }
+
+        private static void CopySanitizedTextFile(string source, string destination)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+            using var reader = new StreamReader(source, Encoding.UTF8, true);
+            using var writer = new StreamWriter(destination, false, new UTF8Encoding(true));
+            string? line;
+            while ((line = reader.ReadLine()) != null)
+                writer.WriteLine(SanitizeText(line));
         }
 
         private static async Task UploadContentAsync(string relativePath, string sourceFile, string token, string message)

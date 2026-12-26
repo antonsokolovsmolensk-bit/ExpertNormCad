@@ -202,6 +202,7 @@ public static class Hce600GlobalGraphRegression
         TestDenseGraphBoundedSearch();
         TestGeometricIndependentDirections();
         TestConfig2ConnectivityWithoutAngle();
+        TestFundamentalConnectivityAndSeparateScaleGate();
     }
 
     private static void TestConsistentColmapSnapshot(string root)
@@ -1052,6 +1053,43 @@ INSERT INTO matches(pair_id, rows) VALUES($pair, 14);";
             "Every verified config=2 edge must contribute to graph connectivity without an angle threshold.");
         Require(metrics.Config2WithSufficientAngle == 0,
             "The 3-degree threshold must remain a separate quality metric.");
+    }
+
+    private static void TestFundamentalConnectivityAndSeparateScaleGate()
+    {
+        var frames = new[]
+        {
+            new Hce600GlobalGraphPartitioner.GateFrame("A", "T1", 0, 0, 0),
+            new Hce600GlobalGraphPartitioner.GateFrame("B", "T2", 0, 10, 0),
+            new Hce600GlobalGraphPartitioner.GateFrame("C", "T3", 0, 20, 0),
+            new Hce600GlobalGraphPartitioner.GateFrame("D", "T4", 0, 30, 0)
+        };
+        var edges = new[]
+        {
+            new Hce600GlobalGraphPartitioner.GateEdge("A", "B", 80, 2, 4.0, 1.2),
+            new Hce600GlobalGraphPartitioner.GateEdge("B", "C", 25, 3, 4.0, null),
+            new Hce600GlobalGraphPartitioner.GateEdge("C", "D", 24, 3, 4.0, null)
+        };
+        var options = new Hce600GlobalGraphPartitioner.GateOptions(
+            MinIndependentFrameShare: 0,
+            MinConfig2VerifiedShare: 0,
+            MinInterpassConfig2Pairs: 0,
+            MinMainComponentShare: 0.75,
+            MinTriangulationAngleDegrees: 3.0,
+            MinConnectivityTriangulationAngleDegrees: 1.0,
+            MinFundamentalInliersForConnectivity: 25);
+        var metrics = Hce600GlobalGraphPartitioner.EvaluateGate(frames, edges, 3, options);
+        Require(metrics.ConnectedComponents == 2 && metrics.LargestComponentFrames == 3 &&
+            Math.Abs(metrics.LargestComponentShare - 0.75) < 1e-9,
+            "A config=3 Fundamental edge with 25 inliers must connect topology; 24 inliers must not.");
+        Require(metrics.ConnectivityPairCount == 2 && metrics.FundamentalConnectivityPairCount == 1,
+            "Connectivity metrics must count calibrated and qualifying Fundamental edges separately.");
+        Require(metrics.Config2WithSufficientAngle == 0 && metrics.InterpassConfig2Pairs == 0,
+            "A 1.2-degree calibrated edge and config=3 Fundamental edges must not count as strict >=3-degree scale support.");
+        Require(Hce600GlobalGraphPartitioner.IsConnectivityEligibleEdge(edges[0], 1.0, 25) &&
+            Hce600GlobalGraphPartitioner.IsConnectivityEligibleEdge(edges[1], 1.0, 25) &&
+            !Hce600GlobalGraphPartitioner.IsConnectivityEligibleEdge(edges[2], 1.0, 25),
+            "The explicit 1-degree topology floor and 25-inlier Fundamental floor must be applied consistently.");
     }
 
     private static void TestSqliteBackupWithUnicodePathAndMissingDestinationDirectory(string root)
