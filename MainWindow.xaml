@@ -576,11 +576,11 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                                     <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
                                         <WrapPanel x:Name="PinnedToolsPanel" Orientation="Horizontal" VerticalAlignment="Center"/>
                                     </ScrollViewer>
+                                    <StackPanel Visibility="Collapsed" DockPanel.Dock="Bottom">
+                                        <Button x:Name="BtnToggleNodeEdit" Click="BtnToggleNodeEdit_Click"/>
+                                        <CheckBox x:Name="ChkShowTextLabels" IsChecked="True" Checked="ChkShowTextLabels_Changed" Unchecked="ChkShowTextLabels_Changed"/>
+                                    </StackPanel>
                                 </DockPanel>
-                                <StackPanel Visibility="Collapsed">
-                                    <Button x:Name="BtnToggleNodeEdit" Click="BtnToggleNodeEdit_Click"/>
-                                    <CheckBox x:Name="ChkShowTextLabels" IsChecked="True" Checked="ChkShowTextLabels_Changed" Unchecked="ChkShowTextLabels_Changed"/>
-                                </StackPanel>
                             </Border>
 
                             <Border Grid.Row="2" x:Name="Toolbar3D" Background="#E61E293B" BorderBrush="#60A5FA" BorderThickness="1" CornerRadius="8" Padding="6,4" Margin="0,4,0,0" Visibility="Collapsed">
