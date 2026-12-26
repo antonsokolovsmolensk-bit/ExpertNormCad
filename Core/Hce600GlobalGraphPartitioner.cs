@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace ExpertNormCAD.Core;
 
@@ -91,7 +93,9 @@ public static class Hce600GlobalGraphPartitioner
     }
 
     public static Plan Build(IEnumerable<GraphFrame> sourceFrames,
-        IEnumerable<GraphEdge> sourceEdges, int maxTotalFrames = 475)
+        IEnumerable<GraphEdge> sourceEdges, int maxTotalFrames = 475,
+        CancellationToken cancellationToken = default, Action<string>? progress = null,
+        int maxDegreeOfParallelism = 1)
     {
         if (sourceFrames is null) throw new ArgumentNullException(nameof(sourceFrames));
         if (sourceEdges is null) throw new ArgumentNullException(nameof(sourceEdges));
@@ -107,6 +111,8 @@ public static class Hce600GlobalGraphPartitioner
         var frameById = frames.ToDictionary(x => x.FrameId, StringComparer.Ordinal);
         GraphEdge[] edges = sourceEdges.ToArray();
         GraphEdge[] geometryEdges = edges.Where(x => x.IsVerifiedGeometry).ToArray();
+        GraphEdge[] topologyEdges = SelectTopKEdgesPerEndpoint(geometryEdges, 64, cancellationToken);
+        progress?.Invoke($"Partition: topology edges bounded to {topologyEdges.Length:N0}/{geometryEdges.Length:N0}; top-K=64, protected retained.");
         foreach (GraphEdge edge in edges)
         {
             if (!frameById.ContainsKey(edge.FrameA) || !frameById.ContainsKey(edge.FrameB) ||
@@ -117,7 +123,7 @@ public static class Hce600GlobalGraphPartitioner
         }
 
         var union = new UnionFind();
-        foreach (GraphFrame frame in frames) union.Add(frame.FrameId);
+        foreach (GraphFrame frame in frames) { cancellationToken.ThrowIfCancellationRequested(); union.Add(frame.FrameId); }
         foreach (var group in frames.Where(x => !string.IsNullOrWhiteSpace(x.ProtectionGroupId))
                      .GroupBy(x => x.ProtectionGroupId!, StringComparer.Ordinal))
         {
@@ -125,7 +131,7 @@ public static class Hce600GlobalGraphPartitioner
             foreach (GraphFrame frame in group.Skip(1)) union.Union(first, frame.FrameId);
         }
         foreach (GraphEdge edge in geometryEdges.Where(x => x.IsProtected))
-            union.Union(edge.FrameA, edge.FrameB);
+        { cancellationToken.ThrowIfCancellationRequested(); union.Union(edge.FrameA, edge.FrameB); }
 
         var superNodes = frames.GroupBy(x => union.Find(x.FrameId), StringComparer.Ordinal)
             .Select(g => new
@@ -147,8 +153,9 @@ public static class Hce600GlobalGraphPartitioner
             foreach (string frameId in group.FrameIds) superByFrame[frameId] = group.Id;
 
         var adjacency = superNodes.ToDictionary(x => x.Id, _ => new Dictionary<int, double>());
-        foreach (GraphEdge edge in geometryEdges)
+        foreach (GraphEdge edge in topologyEdges)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             int a = superByFrame[edge.FrameA], b = superByFrame[edge.FrameB];
             if (a == b || edge.Weight <= 0) continue;
             adjacency[a][b] = adjacency[a].GetValueOrDefault(b) + edge.Weight;
@@ -159,6 +166,8 @@ public static class Hce600GlobalGraphPartitioner
         var clusters = new List<List<int>>();
         while (remaining.Count > 0)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            progress?.Invoke($"Partition: remaining supernodes={remaining.Count:N0}.");
             int seed = remaining
                 .OrderByDescending(id => adjacency[id].Where(x => remaining.Contains(x.Key)).Sum(x => x.Value))
                 .ThenBy(id => superNodes[id].SortKey, StringComparer.Ordinal)
@@ -169,6 +178,7 @@ public static class Hce600GlobalGraphPartitioner
 
             while (true)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var frontier = cluster.SelectMany(id => adjacency[id])
                     .Where(x => remaining.Contains(x.Key))
                     .GroupBy(x => x.Key)
@@ -206,16 +216,19 @@ public static class Hce600GlobalGraphPartitioner
             i => "HCE600-GRAPH-" + (i + 1).ToString("D4", System.Globalization.CultureInfo.InvariantCulture), i => i,
             StringComparer.Ordinal);
         var warnings = new List<string>();
-        var boundaryEdges = geometryEdges.Where(e => owner[e.FrameA] != owner[e.FrameB] && e.Weight > 0)
-            .OrderByDescending(e => e.IsProtected)
-            .ThenByDescending(e => e.Weight)
-            .ThenBy(e => e.FrameA, StringComparer.Ordinal)
-            .ThenBy(e => e.FrameB, StringComparer.Ordinal).ToArray();
-
+        var allBoundaryEdges = geometryEdges.Where(e => owner[e.FrameA] != owner[e.FrameB] && e.Weight > 0).ToArray();
+        var boundaryEdges = SelectTopKEdgesPerEndpoint(allBoundaryEdges, 24, cancellationToken)
+            .OrderByDescending(e => e.IsProtected).ThenByDescending(e => e.Weight)
+            .ThenBy(e => e.FrameA, StringComparer.Ordinal).ThenBy(e => e.FrameB, StringComparer.Ordinal).ToArray();
+        progress?.Invoke($"Partition: boundary edges bounded to {boundaryEdges.Length:N0}/{allBoundaryEdges.Length:N0}; top-K=24.");
+        var supportByBlockFrame = new Dictionary<(int Block, string Frame), GraphEdge>();
         foreach (GraphEdge edge in boundaryEdges)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             int aBlock = blockIndex[owner[edge.FrameA]];
             int bBlock = blockIndex[owner[edge.FrameB]];
+            supportByBlockFrame.TryAdd((aBlock, edge.FrameB), edge);
+            supportByBlockFrame.TryAdd((bBlock, edge.FrameA), edge);
             string edgeKey = EdgeKey(edge.FrameA, edge.FrameB);
             bool addedA = AddContext(aBlock, edge.FrameB);
             bool addedB = AddContext(bBlock, edge.FrameA);
@@ -237,9 +250,8 @@ public static class Hce600GlobalGraphPartitioner
             foreach (string id in p) assignments.Add(new Assignment(id, blockId, "PRIMARY", "GRAPH_CLUSTER", null, null));
             foreach (string id in c)
             {
-                GraphEdge? support = boundaryEdges.FirstOrDefault(e =>
-                    (e.FrameA == id && owner[e.FrameB] == blockId) ||
-                    (e.FrameB == id && owner[e.FrameA] == blockId));
+                cancellationToken.ThrowIfCancellationRequested();
+                supportByBlockFrame.TryGetValue((i, id), out GraphEdge? support);
                 string anchor = support is null ? string.Empty :
                     (owner[support.FrameA] == blockId ? support.FrameA : support.FrameB);
                 assignments.Add(new Assignment(id, blockId, "CONTEXT",
@@ -249,7 +261,9 @@ public static class Hce600GlobalGraphPartitioner
             }
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         double cutWeight = geometryEdges.Where(e => owner[e.FrameA] != owner[e.FrameB]).Sum(e => e.Weight);
+        progress?.Invoke($"Partition: finished blocks={blocks.Count:N0}; assignments={assignments.Count:N0}.");
         return new Plan(blocks, owner, assignments, cutWeight, warnings);
 
         bool AddContext(int block, string frameId)
@@ -262,7 +276,9 @@ public static class Hce600GlobalGraphPartitioner
     }
 
     public static GateMetrics EvaluateGate(IEnumerable<GateFrame> sourceFrames,
-        IEnumerable<GateEdge> sourceEdges, int candidateCount, GateOptions? options = null)
+        IEnumerable<GateEdge> sourceEdges, int candidateCount, GateOptions? options = null,
+        CancellationToken cancellationToken = default, Action<string>? progress = null,
+        int maxDegreeOfParallelism = 1)
     {
         if (sourceFrames is null) throw new ArgumentNullException(nameof(sourceFrames));
         if (sourceEdges is null) throw new ArgumentNullException(nameof(sourceEdges));
@@ -287,18 +303,21 @@ public static class Hce600GlobalGraphPartitioner
         }
         int interpassPairs = 0;
         var union = new UnionFind();
-        foreach (GateFrame frame in frames) union.Add(frame.FrameId);
+        foreach (GateFrame frame in frames) { cancellationToken.ThrowIfCancellationRequested(); union.Add(frame.FrameId); }
 
         // All verified config=2 edges define topology; >=3 degrees is a separate
         // quality gate for independent links and strong inter-pass pair locks.
+        int scannedConfig2 = 0;
         foreach (GateEdge edge in config2)
         {
+            if ((++scannedConfig2 & 2047) == 0) cancellationToken.ThrowIfCancellationRequested();
             if (!frameById.ContainsKey(edge.FrameA) || !frameById.ContainsKey(edge.FrameB)) continue;
             graphDegree[edge.FrameA]++;
             graphDegree[edge.FrameB]++;
             union.Union(edge.FrameA, edge.FrameB);
         }
-        var bearingsByFrame = frames.ToDictionary(x => x.FrameId, _ => new List<double>());
+        var bearingsByFrame = frames.ToDictionary(x => x.FrameId, _ => new List<(double Bearing, int Strength)>());
+        progress?.Invoke($"Gate: frames={frames.Length:N0}; config2={config2.Length:N0}; angle-qualified={sufficientAngle.Length:N0}.");
         foreach (GateEdge edge in sufficientAngle)
         {
             if (!frameById.TryGetValue(edge.FrameA, out GateFrame? a) ||
@@ -307,9 +326,9 @@ public static class Hce600GlobalGraphPartitioner
             // ImageTask/CaptureIndex are provenance only. Independent support is
             // determined exclusively from plan-view baseline direction diversity.
             if (TryPlanBearing(a, b, out double bearingA))
-                bearingsByFrame[edge.FrameA].Add(bearingA);
+                bearingsByFrame[edge.FrameA].Add((bearingA, edge.InlierCount));
             if (TryPlanBearing(b, a, out double bearingB))
-                bearingsByFrame[edge.FrameB].Add(bearingB);
+                bearingsByFrame[edge.FrameB].Add((bearingB, edge.InlierCount));
 
             bool interpassBaseline = edge.BaselineM.HasValue && double.IsFinite(edge.BaselineM.Value) &&
                 edge.BaselineM.Value >= o.MinInterpassBaselineMeters &&
@@ -318,19 +337,29 @@ public static class Hce600GlobalGraphPartitioner
         }
 
         double minDirectionAngle = Math.Clamp(o.MinIndependentDirectionAngleDegrees, 0.0, 90.0);
-        foreach (var item in bearingsByFrame)
-        {
-            List<double> bearings = item.Value;
-            bool hasIndependentPair = false;
-            for (int i = 0; i < bearings.Count && !hasIndependentPair; i++)
-                for (int j = i + 1; j < bearings.Count; j++)
-                    if (UndirectedAngleDifference(bearings[i], bearings[j]) >= minDirectionAngle)
-                    {
-                        hasIndependentPair = true;
-                        break;
-                    }
-            independentDegree[item.Key] = hasIndependentPair ? 2 : Math.Min(1, bearings.Count);
-        }
+        int completedBearingFrames = 0;
+        long lastHeartbeatTicks = DateTime.UtcNow.Ticks;
+        Parallel.ForEach(bearingsByFrame,
+            new ParallelOptions { CancellationToken = cancellationToken, MaxDegreeOfParallelism = Math.Max(1, maxDegreeOfParallelism) },
+            item =>
+            {
+                var bearings = item.Value.OrderByDescending(x => x.Strength).Take(64).Select(x => x.Bearing).ToArray();
+                bool hasIndependentPair = false;
+                for (int i = 0; i < bearings.Length && !hasIndependentPair; i++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    for (int j = i + 1; j < bearings.Length; j++)
+                        if (UndirectedAngleDifference(bearings[i], bearings[j]) >= minDirectionAngle)
+                        { hasIndependentPair = true; break; }
+                }
+                independentDegree[item.Key] = hasIndependentPair ? 2 : Math.Min(1, bearings.Length);
+                int done = Interlocked.Increment(ref completedBearingFrames);
+                long now = DateTime.UtcNow.Ticks, previous = Interlocked.Read(ref lastHeartbeatTicks);
+                if (now - previous >= TimeSpan.FromSeconds(5).Ticks &&
+                    Interlocked.CompareExchange(ref lastHeartbeatTicks, now, previous) == previous)
+                    progress?.Invoke($"Gate: independent directions {done:N0}/{bearingsByFrame.Count:N0}; per-frame top-K=64.");
+            });
+        progress?.Invoke($"Gate: independent directions complete for {completedBearingFrames:N0} frames.");
 
         int framesWithTwo = independentDegree.Count(x => x.Value >= 2);
         double independentShare = frames.Length == 0 ? 0 : framesWithTwo / (double)frames.Length;
@@ -338,6 +367,8 @@ public static class Hce600GlobalGraphPartitioner
         double config2VerifiedShare = verified.Length == 0 ? 0 : config2.Length / (double)verified.Length;
         double angleShare = config2.Length == 0 ? 0 : sufficientAngle.Length / (double)config2.Length;
 
+        cancellationToken.ThrowIfCancellationRequested();
+        progress?.Invoke("Gate: connected components and isolated frames.");
         var componentGroups = frames.GroupBy(x => union.Find(x.FrameId)).ToArray();
         var mainComponent = componentGroups.OrderByDescending(x => x.Count())
             .ThenBy(x => x.Key, StringComparer.Ordinal).FirstOrDefault();
@@ -350,6 +381,7 @@ public static class Hce600GlobalGraphPartitioner
         var isolated = new List<IsolatedFrame>();
         foreach (GateFrame frame in frames)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (mainComponentRoot is not null &&
                 string.Equals(union.Find(frame.FrameId), mainComponentRoot, StringComparison.Ordinal))
                 continue;
@@ -375,6 +407,22 @@ public static class Hce600GlobalGraphPartitioner
             sufficientAngle.Length, angleShare, interpassPairs, framesWithTwo,
             independentShare, componentGroups.Length, largest, largestShare,
             isolated, failures);
+    }
+
+    private static GraphEdge[] SelectTopKEdgesPerEndpoint(IEnumerable<GraphEdge> source, int topK, CancellationToken token)
+    {
+        GraphEdge[] edges = source.ToArray();
+        var selected = new HashSet<GraphEdge>();
+        foreach (var group in edges.SelectMany(e => new[] { (Frame: e.FrameA, Edge: e), (Frame: e.FrameB, Edge: e) })
+                     .GroupBy(x => x.Frame, StringComparer.Ordinal))
+        {
+            token.ThrowIfCancellationRequested();
+            foreach (var item in group.OrderByDescending(x => x.Edge.IsProtected).ThenByDescending(x => x.Edge.Weight)
+                         .ThenBy(x => x.Edge.FrameA, StringComparer.Ordinal).ThenBy(x => x.Edge.FrameB, StringComparer.Ordinal).Take(topK))
+                selected.Add(item.Edge);
+        }
+        foreach (GraphEdge edge in edges.Where(x => x.IsProtected)) selected.Add(edge);
+        return selected.ToArray();
     }
 
     private static bool TryPlanBearing(GateFrame from, GateFrame to, out double bearingDegrees)
