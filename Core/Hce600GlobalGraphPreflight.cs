@@ -179,8 +179,13 @@ public static class Hce600GlobalGraphPreflight
             commonDatabasePath = colmapRun.CommonDatabasePath;
         }
 
-        var geometryByPair = ReadVerifiedGeometry(commonDatabasePath,
-            candidates, frameIdByVirtual, frameById, token);
+        var geometryTimer = Stopwatch.StartNew();
+        SessionBlackBoxLogger.LogStep("HCE600 / Global Graph", "ReadVerifiedGeometry: старт", metrics: new Dictionary<string,string> { ["COLMAP_DB"] = commonDatabasePath, ["Candidates"] = candidates.Count.ToString(CultureInfo.InvariantCulture) });
+        progress?.Report($"ReadVerifiedGeometry: старт; кандидатов={candidates.Count:N0}.");
+        var geometryByPair = ReadVerifiedGeometry(commonDatabasePath, candidates, frameIdByVirtual, frameById, token);
+        geometryTimer.Stop();
+        SessionBlackBoxLogger.LogStep("HCE600 / Global Graph", "ReadVerifiedGeometry: финиш", metrics: new Dictionary<string,string> { ["Geometry_Pairs"] = geometryByPair.Count.ToString(CultureInfo.InvariantCulture), ["Elapsed_Seconds"] = geometryTimer.Elapsed.TotalSeconds.ToString("F1", CultureInfo.InvariantCulture) });
+        progress?.Report($"ReadVerifiedGeometry: завершено за {geometryTimer.Elapsed.TotalSeconds:F1} с; геометрий={geometryByPair.Count:N0}.");
 
         var candidateGroups = candidates.GroupBy(x => PairKey(x.FrameIdA, x.FrameIdB), StringComparer.Ordinal)
             .ToArray();
@@ -242,8 +247,16 @@ public static class Hce600GlobalGraphPreflight
         var gateFrames = graphFrames.Select(x =>
             new Hce600GlobalGraphPartitioner.GateFrame(
                 x.FrameId, x.ImageTaskId, x.CaptureIndex, x.Easting, x.Northing)).ToArray();
-        var gate = Hce600GlobalGraphPartitioner.EvaluateGate(
-            gateFrames, gateEdges, candidateGroups.Length);
+        var gateTimer = Stopwatch.StartNew();
+        SessionBlackBoxLogger.LogStep("HCE600 / Global Graph", "EvaluateGate: старт", metrics: new Dictionary<string,string> { ["Frames"] = gateFrames.Length.ToString(CultureInfo.InvariantCulture), ["Edges"] = gateEdges.Count.ToString(CultureInfo.InvariantCulture) });
+        progress?.Report($"EvaluateGate: старт; кадров={gateFrames.Length:N0}; рёбер={gateEdges.Count:N0}.");
+        var gate = Hce600GlobalGraphPartitioner.EvaluateGate(gateFrames, gateEdges, candidateGroups.Length,
+            cancellationToken: token,
+            progress: message => { progress?.Report(message); SessionBlackBoxLogger.LogStep("HCE600 / Global Graph", "EvaluateGate: прогресс", metrics: new Dictionary<string,string> { ["Detail"] = message }); },
+            maxDegreeOfParallelism: threads);
+        gateTimer.Stop();
+        SessionBlackBoxLogger.LogStep("HCE600 / Global Graph", "EvaluateGate: финиш", metrics: new Dictionary<string,string> { ["Passed"] = gate.Passed.ToString(), ["Components"] = gate.ConnectedComponents.ToString(CultureInfo.InvariantCulture), ["Elapsed_Seconds"] = gateTimer.Elapsed.TotalSeconds.ToString("F1", CultureInfo.InvariantCulture) });
+        progress?.Report($"EvaluateGate: завершено за {gateTimer.Elapsed.TotalSeconds:F1} с; компонентов={gate.ConnectedComponents:N0}.");
         var turnGroupByFrame = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var turn in turningEvents)
             foreach (string id in turn.FrameIds)
@@ -274,7 +287,14 @@ public static class Hce600GlobalGraphPreflight
                     Math.Max(0.05, angleWeight) * channelWeight),
                 candidate.Channel, true, candidate.IsProtected));
         }
-        var partition = Hce600GlobalGraphPartitioner.Build(partitionFrames, partitionEdges, 475);
+        var partitionTimer = Stopwatch.StartNew();
+        SessionBlackBoxLogger.LogStep("HCE600 / Global Graph", "BuildBlockAssignments: старт", metrics: new Dictionary<string,string> { ["Frames"] = partitionFrames.Length.ToString(CultureInfo.InvariantCulture), ["Edges"] = partitionEdges.Count.ToString(CultureInfo.InvariantCulture) });
+        progress?.Report($"BuildBlockAssignments: старт; кадров={partitionFrames.Length:N0}; рёбер={partitionEdges.Count:N0}.");
+        var partition = Hce600GlobalGraphPartitioner.Build(partitionFrames, partitionEdges, 475, token,
+            message => { progress?.Report(message); SessionBlackBoxLogger.LogStep("HCE600 / Global Graph", "BuildBlockAssignments: прогресс", metrics: new Dictionary<string,string> { ["Detail"] = message }); }, threads);
+        partitionTimer.Stop();
+        SessionBlackBoxLogger.LogStep("HCE600 / Global Graph", "BuildBlockAssignments: финиш", metrics: new Dictionary<string,string> { ["Blocks"] = partition.Blocks.Count.ToString(CultureInfo.InvariantCulture), ["Assignments"] = partition.Assignments.Count.ToString(CultureInfo.InvariantCulture), ["Elapsed_Seconds"] = partitionTimer.Elapsed.TotalSeconds.ToString("F1", CultureInfo.InvariantCulture) });
+        progress?.Report($"BuildBlockAssignments: завершено за {partitionTimer.Elapsed.TotalSeconds:F1} с; блоков={partition.Blocks.Count:N0}.");
 
         var frameKeyById = validFrames.ToDictionary(
             x => Hce600GlobalGraphStore.CreateStableFrameId(x.TaskName, x.RelativePath),
@@ -296,14 +316,15 @@ public static class Hce600GlobalGraphPreflight
         // BlockAssignments.boundary_edge_id references VerifiedEdges.verified_edge_id,
         // not CandidateEdges.candidate_edge_id. Resolve the FK in the correct ID domain.
         var edgeIdByKey = new Dictionary<string, long>(StringComparer.Ordinal);
+        var verifiedIdByCandidate = store.LoadVerifiedEdgeIdIndex(verificationRunId);
         foreach (var group in candidateGroups)
         {
+            token.ThrowIfCancellationRequested();
             var c = canonicalByPair[group.Key];
-            var candidateId = store.FindCandidateEdgeId(c.FrameIdA, c.FrameIdB, c.Channel, c.AlgorithmVersion);
-            if (!candidateId.HasValue) continue;
-            var verifiedId = store.FindVerifiedEdgeId(candidateId.Value, verificationRunId);
-            if (verifiedId.HasValue) edgeIdByKey[group.Key] = verifiedId.Value;
+            if (!candidateEdgeIdIndex.TryGetValue(CandidateLookupKey(c.FrameIdA, c.FrameIdB, c.Channel, c.AlgorithmVersion), out long candidateId)) continue;
+            if (verifiedIdByCandidate.TryGetValue(candidateId, out long verifiedId)) edgeIdByKey[group.Key] = verifiedId;
         }
+        SessionBlackBoxLogger.LogStep("HCE600 / Global Graph", "BlockAssignments: bulk FK index готов", metrics: new Dictionary<string,string> { ["Pairs"] = candidateGroups.Length.ToString(CultureInfo.InvariantCulture), ["Verified_FK_Ids"] = edgeIdByKey.Count.ToString(CultureInfo.InvariantCulture) });
         var assignments = partition.Assignments.Select(a =>
         {
             long? boundary = null;
@@ -313,7 +334,13 @@ public static class Hce600GlobalGraphPreflight
                 a.FrameId, "GLOBAL/" + a.BlockId, a.Role, a.Reason,
                 a.AnchorFrameId, boundary, assignmentRunId);
         }).ToArray();
-        store.ReplaceBlockAssignments(assignmentRunId, assignments);
+        var assignmentTimer = Stopwatch.StartNew();
+        SessionBlackBoxLogger.LogStep("HCE600 / Global Graph", "BlockAssignments SQLite: старт", metrics: new Dictionary<string,string> { ["Rows"] = assignments.Length.ToString(CultureInfo.InvariantCulture), ["Database"] = databasePath });
+        int savedAssignments = store.ReplaceBlockAssignments(assignmentRunId, assignments, token,
+            message => { progress?.Report(message); SessionBlackBoxLogger.LogStep("HCE600 / Global Graph", "BlockAssignments SQLite: прогресс", metrics: new Dictionary<string,string> { ["Detail"] = message }); });
+        assignmentTimer.Stop();
+        SessionBlackBoxLogger.LogStep("HCE600 / Global Graph", "BlockAssignments SQLite: финиш", metrics: new Dictionary<string,string> { ["Saved"] = savedAssignments.ToString(CultureInfo.InvariantCulture), ["Elapsed_Seconds"] = assignmentTimer.Elapsed.TotalSeconds.ToString("F1", CultureInfo.InvariantCulture) });
+        progress?.Report($"BlockAssignments SQLite: сохранено {savedAssignments:N0} строк за {assignmentTimer.Elapsed.TotalSeconds:F1} с.");
         store.InsertProcessingRecord(new Hce600GlobalGraphStore.ProcessingRecord(
             runId, "GLOBAL_GRAPH", null, "PREFLIGHT", gate.Passed ? "SUCCESS" : "FAILED",
             started, DateTime.UtcNow, null, null, allFrameRecords.Count,
@@ -324,9 +351,13 @@ public static class Hce600GlobalGraphPreflight
                 colmapDatabase = commonDatabasePath, reusedColmapDatabase = reusable is not null, planBlocks = pooledBlocks.Length
             }), gate.Passed ? null : string.Join("; ", gate.FailedRules)));
 
-        WriteReports(runId, allFrameRecords, candidates, gateEdges, gate,
-            partition, frameById, frameKeyById, framesCsv, edgesCsv, isolatedCsv, reportPath,
-            visualCandidates.Count, turningEvents.Count, commonDatabasePath, pooledBlocks.Length);
+        var reportTimer = Stopwatch.StartNew();
+        SessionBlackBoxLogger.LogStep("HCE600 / Global Graph", "WriteReports: старт", metrics: new Dictionary<string,string> { ["Frames"] = allFrameRecords.Count.ToString(CultureInfo.InvariantCulture), ["Candidate_Records"] = candidates.Count.ToString(CultureInfo.InvariantCulture), ["Unique_Pairs"] = gateEdges.Count.ToString(CultureInfo.InvariantCulture) });
+        progress?.Report($"WriteReports: старт; кандидатов={candidates.Count:N0}; пар={gateEdges.Count:N0}.");
+        WriteReports(runId, allFrameRecords, candidates, gateEdges, gate, partition, frameById, frameKeyById, framesCsv, edgesCsv, isolatedCsv, reportPath, visualCandidates.Count, turningEvents.Count, commonDatabasePath, pooledBlocks.Length, token, progress);
+        reportTimer.Stop();
+        SessionBlackBoxLogger.LogStep("HCE600 / Global Graph", "WriteReports: финиш", metrics: new Dictionary<string,string> { ["Elapsed_Seconds"] = reportTimer.Elapsed.TotalSeconds.ToString("F1", CultureInfo.InvariantCulture), ["Frames_CSV"] = framesCsv, ["Edges_CSV"] = edgesCsv });
+        progress?.Report($"WriteReports: завершено за {reportTimer.Elapsed.TotalSeconds:F1} с.");
 
         var currentPointer = Path.Combine(outputRoot, "_PROCESS_QUEUE", "hce600_global_graph_current.json");
         Directory.CreateDirectory(Path.GetDirectoryName(currentPointer)!);
