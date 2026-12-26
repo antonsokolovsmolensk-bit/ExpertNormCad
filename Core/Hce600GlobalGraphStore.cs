@@ -290,6 +290,20 @@ ON CONFLICT(frame_id_a,frame_id_b,channel,algorithm_version) DO NOTHING;";
         return value is null || value is DBNull ? null : Convert.ToInt64(value, CultureInfo.InvariantCulture);
     }
 
+    public Dictionary<long, long> LoadVerifiedEdgeIdIndex(string verificationRunId)
+    {
+        ThrowIfDisposed();
+        if (string.IsNullOrWhiteSpace(verificationRunId))
+            throw new ArgumentException("Verification run ID is required.", nameof(verificationRunId));
+        var result = new Dictionary<long, long>();
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = "SELECT candidate_edge_id,verified_edge_id FROM VerifiedEdges WHERE verification_run_id=@run;";
+        Add(cmd, "@run", verificationRunId);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read()) result[reader.GetInt64(0)] = reader.GetInt64(1);
+        return result;
+    }
+
     /// <summary>Returns the VerifiedEdges primary key for a candidate in one verification run.</summary>
     public long? FindVerifiedEdgeId(long candidateEdgeId, string verificationRunId)
     {
