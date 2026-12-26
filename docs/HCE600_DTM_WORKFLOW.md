@@ -1423,3 +1423,15 @@ For dense graph operations:
 - Timed diagnostics cover ReadVerifiedGeometry, EvaluateGate, BuildBlockAssignments, BlockAssignments persistence and WriteReports; geometry and report stages expose progress.
 
 Resume continues to require exact frame-hash inventory and valid SIFT keypoints/descriptors. Candidate prior runs 20261226_002230_552_cda0e431 and 20261226_010948_902_b230d299 are read-only inputs; the newest durable database/WAL snapshot is preferred after validation. Never modify the source COLMAP database, WAL/SHM, queue manifests or original field results. The 30–90 second dense-graph target must be measured on the field CPU-only AMD system; CI regression success alone does not establish that runtime.
+
+
+## 26.12.2026 — HCE600 Global Graph: все геометрически проверенные рёбра в топологии
+
+- Полевой запуск владельца `20261226_045425_543_6e1f2db9` (15:10): 6 229 кадров; 301 268 уникальных candidate pairs; 36 858 verified pairs; 28 198 рёбер допускались прежним topology gate; разница — 8 660 подтверждённых геометрических связей. На старом правиле Gate получил 181 компоненту, крупнейшая — 2 416 кадров (38,79%), FAIL по `MAIN_COMPONENT_SHARE<98%`.
+- Новое правило связности: любой `config=2` с `inliers>0` и любой `config=3` Fundamental с `inliers>=15`. Угол триангуляции больше не отсекает рёбра из топологии, включая почти нулевой параллакс последовательных кадров линейного проезда.
+- Строгий `config=2` с углом `>=3.0°` сохранён отдельно для независимых направлений и межпроходных масштабных опор. `config=3` никогда не считается калиброванной масштабной опорой.
+- `EvaluateGate` и `BuildBlockAssignments` используют один `IsConnectivityEligibleEdge` predicate. Внутренний top-K=64, ранее применявшийся к partition topology, удалён: Build теперь получает все геометрически верифицированные топологические рёбра; top-K для зеркалирования Context на границах блоков оставлен как ограничитель объёма контекста.
+- Регрессии: config=2 при 0,15° принят для связности, но не для строгой масштабной опоры; config=3 с 25 и 24 inliers принят; config=3 с 14 inliers отклонён; отдельный star-граф из 67 связей проверяет отсутствие усечения top-K=64.
+- База `20261226_045425_543_6e1f2db9` и её `database.db` остаются неизменными. Resume обязан читать исходную базу только read-only, создавать отдельный destination snapshot и переиспользовать существующие descriptors/matches; повторный SIFT и изменение исходных DB/WAL/SHM запрещены.
+- Персональная атрибуция 8 660 исключённых рёбер по ImageTask/проездам требует `FRAMES.csv` и `EDGES.csv` именно этого RunId. В доступной на момент аудита публикации диагностики не обнаружены эти файлы этого RunId; до получения точной выгрузки не приписывать разрывы конкретным задачам.
+- Статус: код и regression подготовлены к exact-HEAD Windows CI. Gate не ослабляется и не обходится; PASS и Mapper разрешаются только при фактической доле главной компоненты не ниже 98%.

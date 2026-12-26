@@ -1191,14 +1191,14 @@ public static class Hce600GlobalGraphPreflight
         report.AppendLine("Unique candidate pairs: " + gate.CandidateCount.ToString("N0", CultureInfo.InvariantCulture) +
             " (denominator for config=2 / all candidates; channel duplicates are not counted twice)");
         report.AppendLine("Verified pairs (inliers > 0): " + gate.VerifiedPairCount.ToString("N0", CultureInfo.InvariantCulture));
-        report.AppendLine("Connectivity-eligible pairs (config=2 angle >=1.0 deg or unavailable; config=3 Fundamental with inliers >=25): " +
+        report.AppendLine("Connectivity-eligible pairs (all verified config=2; config=3 Fundamental with inliers >=15): " +
             gate.ConnectivityPairCount.ToString("N0", CultureInfo.InvariantCulture));
-        report.AppendLine("config=3 Fundamental connectivity pairs (inliers >=25): " +
+        report.AppendLine("config=3 Fundamental connectivity pairs (inliers >=15): " +
             gate.FundamentalConnectivityPairCount.ToString("N0", CultureInfo.InvariantCulture));
         report.AppendLine("config=2 pairs: " + gate.Config2PairCount.ToString("N0", CultureInfo.InvariantCulture));
         report.AppendLine("config=2 / all candidate pairs: " + gate.Config2ShareOfAllCandidates.ToString("P2", CultureInfo.InvariantCulture));
         report.AppendLine("config=2 / verified pairs: " + gate.Config2ShareOfVerifiedPairs.ToString("P2", CultureInfo.InvariantCulture));
-        report.AppendLine("Connectivity rule: config=2 angle >=1.0 deg (or unavailable angle retained); config=3 Fundamental uses >=25 inliers without scale claim.");
+        report.AppendLine("Connectivity rule: all verified config=2 and config=3 Fundamental with >=15 inliers; no triangulation-angle cutoff. These edges establish topology only.");
         report.AppendLine("config=2 with angle >= 3 deg: " + gate.Config2WithSufficientAngle.ToString("N0", CultureInfo.InvariantCulture));
         report.AppendLine("Sufficient angle / config=2: " + gate.SufficientAngleShareOfConfig2.ToString("P2", CultureInfo.InvariantCulture));
         report.AppendLine("Interpass config=2 pairs, baseline 2.5-15m, angle >= 3 deg: " + gate.InterpassConfig2Pairs.ToString("N0", CultureInfo.InvariantCulture));

@@ -49,21 +49,21 @@ public static class Hce600GlobalGraphPartitioner
         double MinInterpassBaselineMeters = 2.5,
         double MaxInterpassBaselineMeters = 15.0,
         double MinIndependentDirectionAngleDegrees = 5.0,
-        double MinConnectivityTriangulationAngleDegrees = 1.0,
-        int MinFundamentalInliersForConnectivity = 25);
+        double MinConnectivityTriangulationAngleDegrees = 0.0,
+        int MinFundamentalInliersForConnectivity = 15);
 
     public static bool IsConnectivityEligibleEdge(GateEdge edge,
         double minConnectivityAngleDegrees = 1.0, int minFundamentalInliers = 25)
     {
         if (edge.InlierCount <= 0) return false;
-        if (edge.ColmapConfig == 2)
-            return !edge.TriangulationAngleDeg.HasValue ||
-                (double.IsFinite(edge.TriangulationAngleDeg.Value) &&
-                 edge.TriangulationAngleDeg.Value >= minConnectivityAngleDegrees);
+        // Every geometrically verified calibrated config=2 edge contributes to
+        // topology, including near-zero-parallax sequential frames. Its angle is
+        // still evaluated separately by the strict >=3-degree scale/independence gate.
+        if (edge.ColmapConfig == 2) return true;
 
         // COLMAP config=3 is uncalibrated Fundamental geometry. It can bridge
-        // graph topology after a conservative inlier floor, but never contributes
-        // to calibrated scale / independent-direction support.
+        // graph topology from 15 verified inliers, but never contributes to
+        // calibrated scale / independent-direction support.
         return edge.ColmapConfig == 3 && edge.InlierCount >= minFundamentalInliers;
     }
 
@@ -129,8 +129,11 @@ public static class Hce600GlobalGraphPartitioner
         var frameById = frames.ToDictionary(x => x.FrameId, StringComparer.Ordinal);
         GraphEdge[] edges = sourceEdges.ToArray();
         GraphEdge[] geometryEdges = edges.Where(x => x.IsVerifiedGeometry).ToArray();
-        GraphEdge[] topologyEdges = SelectTopKEdgesPerEndpoint(geometryEdges, 64, cancellationToken);
-        progress?.Invoke($"Partition: topology edges bounded to {topologyEdges.Length:N0}/{geometryEdges.Length:N0}; top-K=64, protected retained.");
+        // All verified topology-eligible edges are retained here. The previous
+        // per-endpoint top-K=64 truncation could disconnect long linear ImageTask
+        // sequences even though COLMAP had verified their geometry.
+        GraphEdge[] topologyEdges = geometryEdges;
+        progress?.Invoke($"Partition: all verified topology edges retained ({topologyEdges.Length:N0}).");
         foreach (GraphEdge edge in edges)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -334,10 +337,10 @@ public static class Hce600GlobalGraphPartitioner
         var union = new UnionFind();
         foreach (GateFrame frame in frames) { cancellationToken.ThrowIfCancellationRequested(); union.Add(frame.FrameId); }
 
-        // Topology accepts calibrated config=2 at >=1 degree (or with unavailable
-        // angle for backward compatibility) and config=3 Fundamental only at >=25
-        // inliers. The >=3 degree calibrated subset below remains strict quality
-        // evidence for independent directions and inter-pass scale support.
+        // Topology accepts every verified config=2 edge and config=3 Fundamental
+        // at >=15 inliers, without an angle cutoff. The >=3 degree calibrated
+        // subset below remains strict quality evidence for independent directions
+        // and inter-pass scale support.
         int scannedConnectivity = 0;
         foreach (GateEdge edge in connectivityEdges)
         {

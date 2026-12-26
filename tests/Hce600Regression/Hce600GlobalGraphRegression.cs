@@ -203,6 +203,7 @@ public static class Hce600GlobalGraphRegression
         TestGeometricIndependentDirections();
         TestConfig2ConnectivityWithoutAngle();
         TestFundamentalConnectivityAndSeparateScaleGate();
+        TestPartitionerUsesAllVerifiedTopologyEdges();
     }
 
     private static void TestConsistentColmapSnapshot(string root)
@@ -1062,34 +1063,59 @@ INSERT INTO matches(pair_id, rows) VALUES($pair, 14);";
             new Hce600GlobalGraphPartitioner.GateFrame("A", "T1", 0, 0, 0),
             new Hce600GlobalGraphPartitioner.GateFrame("B", "T2", 0, 10, 0),
             new Hce600GlobalGraphPartitioner.GateFrame("C", "T3", 0, 20, 0),
-            new Hce600GlobalGraphPartitioner.GateFrame("D", "T4", 0, 30, 0)
+            new Hce600GlobalGraphPartitioner.GateFrame("D", "T4", 0, 30, 0),
+            new Hce600GlobalGraphPartitioner.GateFrame("E", "T5", 0, 40, 0)
         };
         var edges = new[]
         {
-            new Hce600GlobalGraphPartitioner.GateEdge("A", "B", 80, 2, 4.0, 1.2),
+            new Hce600GlobalGraphPartitioner.GateEdge("A", "B", 80, 2, 4.0, 0.15),
             new Hce600GlobalGraphPartitioner.GateEdge("B", "C", 25, 3, 4.0, null),
-            new Hce600GlobalGraphPartitioner.GateEdge("C", "D", 24, 3, 4.0, null)
+            new Hce600GlobalGraphPartitioner.GateEdge("C", "D", 24, 3, 4.0, null),
+            new Hce600GlobalGraphPartitioner.GateEdge("D", "E", 14, 3, 4.0, null)
         };
         var options = new Hce600GlobalGraphPartitioner.GateOptions(
             MinIndependentFrameShare: 0,
             MinConfig2VerifiedShare: 0,
             MinInterpassConfig2Pairs: 0,
-            MinMainComponentShare: 0.75,
+            MinMainComponentShare: 0.80,
             MinTriangulationAngleDegrees: 3.0,
-            MinConnectivityTriangulationAngleDegrees: 1.0,
-            MinFundamentalInliersForConnectivity: 25);
-        var metrics = Hce600GlobalGraphPartitioner.EvaluateGate(frames, edges, 3, options);
-        Require(metrics.ConnectedComponents == 2 && metrics.LargestComponentFrames == 3 &&
-            Math.Abs(metrics.LargestComponentShare - 0.75) < 1e-9,
-            "A config=3 Fundamental edge with 25 inliers must connect topology; 24 inliers must not.");
-        Require(metrics.ConnectivityPairCount == 2 && metrics.FundamentalConnectivityPairCount == 1,
-            "Connectivity metrics must count calibrated and qualifying Fundamental edges separately.");
+            MinConnectivityTriangulationAngleDegrees: 0.0,
+            MinFundamentalInliersForConnectivity: 15);
+        var metrics = Hce600GlobalGraphPartitioner.EvaluateGate(frames, edges, 4, options);
+        Require(metrics.ConnectedComponents == 2 && metrics.LargestComponentFrames == 4 &&
+            Math.Abs(metrics.LargestComponentShare - 0.80) < 1e-9,
+            "Config=2 at 0.15 degrees and config=3 with 25/24 inliers must connect; config=3 with 14 must not.");
+        Require(metrics.ConnectivityPairCount == 3 && metrics.FundamentalConnectivityPairCount == 2,
+            "Connectivity metrics must count all eligible calibrated and >=15-inlier Fundamental edges.");
         Require(metrics.Config2WithSufficientAngle == 0 && metrics.InterpassConfig2Pairs == 0,
-            "A 1.2-degree calibrated edge and config=3 Fundamental edges must not count as strict >=3-degree scale support.");
-        Require(Hce600GlobalGraphPartitioner.IsConnectivityEligibleEdge(edges[0], 1.0, 25) &&
-            Hce600GlobalGraphPartitioner.IsConnectivityEligibleEdge(edges[1], 1.0, 25) &&
-            !Hce600GlobalGraphPartitioner.IsConnectivityEligibleEdge(edges[2], 1.0, 25),
-            "The explicit 1-degree topology floor and 25-inlier Fundamental floor must be applied consistently.");
+            "Near-zero-angle config=2 and config=3 Fundamental edges must not count as strict >=3-degree scale support.");
+        Require(Hce600GlobalGraphPartitioner.IsConnectivityEligibleEdge(edges[0], 0.0, 15) &&
+            Hce600GlobalGraphPartitioner.IsConnectivityEligibleEdge(edges[1], 0.0, 15) &&
+            Hce600GlobalGraphPartitioner.IsConnectivityEligibleEdge(edges[2], 0.0, 15) &&
+            !Hce600GlobalGraphPartitioner.IsConnectivityEligibleEdge(edges[3], 0.0, 15),
+            "Topology must accept every verified config=2 edge and config=3 from 15 inliers.");
+
+        var graphFrames = frames.Select(x => new Hce600GlobalGraphPartitioner.GraphFrame(
+            x.FrameId, x.ImageTaskId, x.CaptureIndex)).ToArray();
+        var graphEdges = edges.Take(3).Select(x => new Hce600GlobalGraphPartitioner.GraphEdge(
+            x.FrameA, x.FrameB, Math.Max(0.1, x.InlierCount), "TEST", true)).ToArray();
+        var plan = Hce600GlobalGraphPartitioner.Build(graphFrames, graphEdges, 10);
+        Require(plan.Blocks.Count == 1 && plan.PrimaryOwners.Count == frames.Length,
+            "BuildBlockAssignments partition topology must retain every eligible edge in the verified chain.");
+    }
+
+    private static void TestPartitionerUsesAllVerifiedTopologyEdges()
+    {
+        const int leafCount = 67;
+        var frames = Enumerable.Range(0, leafCount + 1)
+            .Select(i => new Hce600GlobalGraphPartitioner.GraphFrame(
+                i == 0 ? "HUB" : "LEAF" + i.ToString("D2"), "task", i)).ToArray();
+        var edges = Enumerable.Range(1, leafCount)
+            .Select(i => new Hce600GlobalGraphPartitioner.GraphEdge(
+                "HUB", "LEAF" + i.ToString("D2"), i, "SEQUENTIAL", true)).ToArray();
+        var plan = Hce600GlobalGraphPartitioner.Build(frames, edges, leafCount + 1);
+        Require(plan.Blocks.Count == 1 && plan.PrimaryOwners.Count == leafCount + 1,
+            "The partitioner must not drop verified links beyond the former top-K=64 per-endpoint cap.");
     }
 
     private static void TestSqliteBackupWithUnicodePathAndMissingDestinationDirectory(string root)
