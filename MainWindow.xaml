@@ -536,6 +536,10 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                             <!-- Компактная панель CAD-редактирования прямо на схеме -->
                             <Border Grid.Row="1" Background="#E6181B20" BorderBrush="#374151" BorderThickness="1" CornerRadius="8" Padding="5,3" Margin="0,4,0,0" HorizontalAlignment="Stretch">
                                 <DockPanel LastChildFill="True">
+                                    <StackPanel Visibility="Collapsed" DockPanel.Dock="Bottom">
+                                        <Button x:Name="BtnToggleNodeEdit" Click="BtnToggleNodeEdit_Click"/>
+                                        <CheckBox x:Name="ChkShowTextLabels" IsChecked="True" Checked="ChkShowTextLabels_Changed" Unchecked="ChkShowTextLabels_Changed"/>
+                                    </StackPanel>
                                     <Menu DockPanel.Dock="Left" Background="Transparent" Foreground="White" VerticalAlignment="Center">
                                         <MenuItem Header="Инструменты" Foreground="White" Background="#1E293B" Padding="8,4">
                                             <MenuItem Header="Полилиния" Tag="Polyline" Click="ToolMenu_Click"/>
@@ -579,10 +583,6 @@ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                                     <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
                                         <WrapPanel x:Name="PinnedToolsPanel" Orientation="Horizontal" VerticalAlignment="Center"/>
                                     </ScrollViewer>
-                                    <StackPanel Visibility="Collapsed" DockPanel.Dock="Bottom">
-                                        <Button x:Name="BtnToggleNodeEdit" Click="BtnToggleNodeEdit_Click"/>
-                                        <CheckBox x:Name="ChkShowTextLabels" IsChecked="True" Checked="ChkShowTextLabels_Changed" Unchecked="ChkShowTextLabels_Changed"/>
-                                    </StackPanel>
                                 </DockPanel>
                             </Border>
 
