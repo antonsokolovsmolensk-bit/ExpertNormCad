@@ -96,7 +96,8 @@
                     <DataGridTextColumn Header="Направление" Binding="{Binding DirectionDisplay}" IsReadOnly="True" Width="100"/>
                     <DataGridTextColumn Header="Уверенность" Binding="{Binding ConfidenceDisplay}" IsReadOnly="True" Width="90"/>
                     <DataGridComboBoxColumn Header="Категория" SelectedItemBinding="{Binding Category, UpdateSourceTrigger=PropertyChanged}" Width="1.3*"/>
-                    <DataGridTextColumn Header="Осность" Binding="{Binding AxleCount, UpdateSourceTrigger=PropertyChanged}" Width="70"/>
+                    <DataGridTextColumn Header="Предварительная оценка осей" Binding="{Binding AxleSuggestionDisplay}" IsReadOnly="True" Width="190"/>
+                    <DataGridTextColumn Header="Осность (подтвердить)" Binding="{Binding AxleCount, UpdateSourceTrigger=PropertyChanged}" Width="105"/>
                     <DataGridTextColumn Header="Уверенность осей" Binding="{Binding AxleConfidenceDisplay}" IsReadOnly="True" Width="105"/>
                     <DataGridCheckBoxColumn Header="Проверено" Binding="{Binding ManualReviewed, UpdateSourceTrigger=PropertyChanged}" Width="75"/>
                     <DataGridTextColumn Header="Статус / причина" Binding="{Binding ReviewStatusDisplay}" IsReadOnly="True" Width="190"/>
