@@ -693,7 +693,7 @@ public static partial class Hce600BlockStitchEngine
                 // Keep a saved block DB when it still contains the complete image/SIFT inventory.
                 // Replacing it with a fresh Global Graph snapshot would discard exhaustive raw
                 // matches already computed by matches_importer before an interrupted/failed block.
-                if (hasReusableBlockDatabase)
+                if (hasReusableBlockDatabase && !hasDenseArtifact && !hasSparseModel && !hasOpenMvsScene)
                 {
                     reuseExistingBlockDatabase = true;
                     report.Add("  Resume: existing block database.db retained; all staged images have SIFT keypoints/descriptors. Existing raw/verified pairs will be reused.");
@@ -755,7 +755,7 @@ public static partial class Hce600BlockStitchEngine
                 }
             }
 
-            if (Directory.Exists(workspace))
+            if (Directory.Exists(workspace) && !reuseExistingBlockDatabase)
             {
                 // Recovery path: if COLMAP sparse poses and OpenMVS dense PLY already
                 // exist, retry only E/N/H georeferencing. Never rerun OpenMVS or overwrite
