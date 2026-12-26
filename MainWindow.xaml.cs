@@ -4140,6 +4140,8 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
 
             var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
             var sp = new StackPanel { Margin = new Thickness(16) };
+            // Поля конфигурации распределены по сворачиваемым группам, чтобы основной экран настроек был компактнее.
+            Panel fieldTarget = sp;
 
             // Показываем версию именно запущенного экземпляра, не требуя предварительной проверки обновлений.
             var installedBuildPanel = new StackPanel
@@ -4427,9 +4429,9 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
 
             TextBox AddField(string label, string val)
             {
-                sp.Children.Add(new TextBlock { Text = label, Foreground = System.Windows.Media.Brushes.LightSkyBlue, FontSize = 11, Margin = new Thickness(0, 6, 0, 2) });
+                fieldTarget.Children.Add(new TextBlock { Text = label, Foreground = System.Windows.Media.Brushes.LightSkyBlue, FontSize = 11, Margin = new Thickness(0, 6, 0, 2) });
                 var tb = new TextBox { Text = val, Padding = new Thickness(6, 4, 6, 4), Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(35, 39, 48)), Foreground = System.Windows.Media.Brushes.White };
-                sp.Children.Add(tb);
+                fieldTarget.Children.Add(tb);
                 return tb;
             }
 
@@ -4630,11 +4632,27 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
                 FontSize = 10
             });
             sp.Children.Add(openMvsInstallPanel);
+            var dataSourcesPanel = new StackPanel { Margin = new Thickness(10, 4, 10, 8) };
+            fieldTarget = dataSourcesPanel;
             var tbSatUrl = AddField("Свой XYZ URL ({z}, {x}, {y}, {quadkey}, {key}):", cfg.CustomSatelliteUrlTemplate);
             var tbPlanetaryUrl = AddField("Planetary Computer — шаблон XYZ из TileJSON ({z}, {x}, {y}):", cfg.PlanetaryComputerTileUrlTemplate);
             var tbSatKey = AddField("API-ключ MapTiler / пользовательского источника:", cfg.SatelliteApiKey);
             var tbTablets = AddField("Корневая папка дежурных планшетов Администрации:", cfg.AdminTabletsRootFolder);
             var tbMedia = AddField("Корневой архив фото GoPro / Insta360 / БПЛА:", cfg.FieldMediaRootFolder);
+            var dataSourcesExpander = new Expander
+            {
+                Header = "🗺️ Геоданные и внешние источники (XYZ, API, планшеты, фото)",
+                IsExpanded = false,
+                Margin = new Thickness(0, 8, 0, 8),
+                Padding = new Thickness(8, 5, 8, 5),
+                Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(34, 39, 48)),
+                Foreground = System.Windows.Media.Brushes.White,
+                Content = dataSourcesPanel
+            };
+            sp.Children.Add(dataSourcesExpander);
+
+            var organizationServerPanel = new StackPanel { Margin = new Thickness(10, 4, 10, 8) };
+            fieldTarget = organizationServerPanel;
             var tbCompany = AddField("Наименование организации (для бланков писем):", cfg.CompanyName);
             var tbSigner = AddField("Подписант (должность и ФИО):", $"{cfg.SignerPosition} — {cfg.SignerName}");
             var tbDrillRate = AddField("Ставка ПИР: бурение ИГИ (руб./п.м.):", cfg.RateDrillingPerMeterRub.ToString(CultureInfo.InvariantCulture));
@@ -4653,7 +4671,19 @@ private async void BtnSearchPlanetary_Click(object sender, RoutedEventArgs e)
             };
             btnTestServer.Click += async (_, _) =>
                 await TestSeafileConnectionAsync(tbServerUrl.Text.Trim(), tbServerLogin.Text.Trim());
-            sp.Children.Add(btnTestServer);
+            organizationServerPanel.Children.Add(btnTestServer);
+            var organizationServerExpander = new Expander
+            {
+                Header = "🏢 Организация, документы и сервер Seafile",
+                IsExpanded = false,
+                Margin = new Thickness(0, 0, 0, 8),
+                Padding = new Thickness(8, 5, 8, 5),
+                Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(34, 39, 48)),
+                Foreground = System.Windows.Media.Brushes.White,
+                Content = organizationServerPanel
+            };
+            sp.Children.Add(organizationServerExpander);
+            fieldTarget = sp;
 
             var btnSave = new Button { Content = "💾 Сохранить настройки", Margin = new Thickness(0, 14, 0, 0), Padding = new Thickness(12, 6, 12, 6), Background = System.Windows.Media.Brushes.RoyalBlue, Foreground = System.Windows.Media.Brushes.White, FontWeight = FontWeights.Bold };
             btnSave.Click += (_, _) =>
