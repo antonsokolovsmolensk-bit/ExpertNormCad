@@ -302,6 +302,8 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         }
         try
         {
+            _selectedCrossing = null;
+            RedrawGate();
             _playbackCapture ??= new VideoCapture(_videoPath, VideoCaptureAPIs.ANY);
             if (!_playbackCapture.IsOpened())
                 throw new InvalidOperationException("Не удалось открыть видеопоток. Проверьте контейнер и доступный видеокодек FFmpeg/OpenCV.");
@@ -356,6 +358,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         {
             _playbackCapture ??= new VideoCapture(_videoPath, VideoCaptureAPIs.ANY);
             if (!_playbackCapture.IsOpened()) return;
+            _selectedCrossing = null;
             long targetFrame = (long)Math.Clamp(e.NewValue, 0, Math.Max(0, SldVideoPosition.Maximum));
             _playbackCapture.Set(VideoCaptureProperties.PosFrames, targetFrame);
             using var frame = new Mat();
@@ -734,7 +737,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
             GridTrafficIntervals.ItemsSource = intervals;
             _movements = BuildGateMovements();
             string dbPath = SaveAnalysisToDatabase(duration);
-            TxtTrafficStatus.Text = $"Готово: кадров {result.ProcessedFrameCount:N0}; уникальных ТС, пересёкших створы {IntersectionTrackCount:N0}; пересечений створов {_crossings.Count:N0}; пар «въезд→выезд» {_movements.Count:N0}; БД: {dbPath}. Для грузовиков и автобусов применена эвристика колёсных арок; перекрытия и низкая уверенность помечены NEEDS_REVIEW.";
+            TxtTrafficStatus.Text = $"Готово: кадров {result.ProcessedFrameCount:N0}; уникальных ТС, пересёкших створы {IntersectionTrackCount:N0}; пересечений створов {_crossings.Count:N0}; пар «въезд→выезд» {_movements.Count:N0}; БД: {dbPath}. Оценка осей грузовых ТС и автобусов предварительная по колёсным аркам; до ручного подтверждения все такие события остаются NEEDS_REVIEW.";
         }
         catch (OperationCanceledException)
         {
