@@ -717,6 +717,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                                 crossing.Confidence, classification.AxleCount, frame.FrameIndex, item.Box,
                                 axleReviewReason, classification.AxleConfidence, suggestedAxleCount);
                             crossingRow.ManualReviewed = classification.AxleStatus == TrafficAxleReviewStatus.Confirmed;
+                            // Marshal each event to the UI-bound collection immediately; the analysis decoder keeps running independently.
                             await Dispatcher.InvokeAsync(() => _crossings.Add(crossingRow));
                         }
                     }
