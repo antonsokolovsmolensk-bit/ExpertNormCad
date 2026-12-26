@@ -1410,3 +1410,16 @@ Production commit: `e1b4109fcc1f088f9775eae85327d52ae58faca3`; test commit: `75e
 
 
 Уточнение реализации и тестов: COLMAP pair_id теперь строится через общий `BuildColmapPairId(imageIdA,imageIdB)` с проверкой допустимых ID и явной канонизацией low/high; регрессия проверяет одинаковый pair_id для (31,12) и (12,31). `ReadVerifiedGeometry` открывает COLMAP базу в `ReadOnly`; временные RequestedPairs/RequestedImages остаются TEMP-таблицами соединения и не меняют исходную базу.
+
+## Dense global graph processing and resume safety (2026-12-26)
+
+The long stall observed after HCE600_GLOBAL_GRAPH_FRAMES.csv was traced to an O(E²) report-generation loop: each verified pair rescanned the full CandidateEdges collection while building EDGES.csv. The report now builds a pair index once and performs direct lookups. The partitioner also indexes Context boundary support rather than scanning every cut edge per assignment.
+
+For dense graph operations:
+- Partition topology is reduced to the 64 strongest verified edges per frame; protected event edges are retained.
+- Boundary mirroring considers the 24 strongest cut edges per frame; protected edges are retained.
+- Gate independent-direction checks use at most 64 strongest observations per frame and run in parallel under the active HCE600 CPU-thread cap. Connectivity still uses all verified config=2 edges.
+- Cancellation is checked in graph, gate, report and assignment-persistence loops. SQLite assignment inserts reuse a prepared command.
+- Timed diagnostics cover ReadVerifiedGeometry, EvaluateGate, BuildBlockAssignments, BlockAssignments persistence and WriteReports; geometry and report stages expose progress.
+
+Resume continues to require exact frame-hash inventory and valid SIFT keypoints/descriptors. Candidate prior runs 20261226_002230_552_cda0e431 and 20261226_010948_902_b230d299 are read-only inputs; the newest durable database/WAL snapshot is preferred after validation. Never modify the source COLMAP database, WAL/SHM, queue manifests or original field results. The 30–90 second dense-graph target must be measured on the field CPU-only AMD system; CI regression success alone does not establish that runtime.
