@@ -1057,8 +1057,10 @@ public static class Hce600GlobalGraphPreflight
         progress?.Report($"WriteReports: EDGES.csv записан ({edgeRows:N0} уникальных пар).");
 
         var isolatedCsv = new StringBuilder("FrameId,FrameKey,Reason,Decision\n");
+        int isolatedRows = 0;
         foreach (var isolated in gate.IsolatedFrames)
         {
+            if ((++isolatedRows & 1023) == 0) token.ThrowIfCancellationRequested();
             string decision = isolated.Reason == "OUTSIDE_MAIN_COMPONENT"
                 ? "SEPARATE_PRIMARY_BLOCK"
                 : "SEPARATE_PRIMARY_BLOCK_AND_SKIP_IF_TOO_SMALL";
