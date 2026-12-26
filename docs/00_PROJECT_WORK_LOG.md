@@ -2363,3 +2363,13 @@ Commits: production `e1b4109fcc1f088f9775eae85327d52ae58faca3`; regression `75ec
 - Resume selection now ranks candidate runs by the newest write timestamp across database.db and database.db-wal, then by run-directory timestamp. This prevents an older no-WAL SIFT-only run from outranking the latest interrupted run with the completed 264,911-pair Top-Up. The source run is opened read-only and never modified; the next attempt creates a new destination snapshot.
 - Regression coverage: 14 raw correspondences retained in matches with no two_view_geometries row are accepted as a non-fatal geometry rejection; deleting the matches row still fails. A separate resume-order regression proves a newer Top-Up WAL is preferred over an older SIFT database.
 - Safety: do not modify the field run 20261225_120612_977_c7f3d822, its database.db, WAL/SHM, candidate lists, or logs. No new SIFT extraction is intended when the next run validates and reuses this exact frame inventory. Field confirmation of resume selection remains pending until the next blackbox log identifies this run as Source_DB.
+
+
+## 2026-12-26 — SQLite Error 19 после ReadVerifiedGeometry: неверный FK ID для boundary edge
+
+- Утренний run `20261226_002230_552_cda0e431`: Top-Up завершён; сохранены/проверены 264 911 новых межгрупповых + 107 718 старых пар. Падение произошло позже, при сохранении global graph, после чтения геометрии.
+- Схема: `BlockAssignments.boundary_edge_id REFERENCES VerifiedEdges(verified_edge_id)`. Старый код передавал `CandidateEdges.candidate_edge_id`, найденный через `FindCandidateEdgeId`. Это наиболее вероятная и подтверждённая аудитом причина FK 19; ID могут совпасть случайно только в простых фикстурах.
+- Исправлено: `Hce600GlobalGraphStore.FindVerifiedEdgeId(candidateEdgeId, verificationRunId)`; mapping для boundary assignments теперь сохраняет именно `VerifiedEdges.verified_edge_id`.
+- Регрессия усилена: seed-кандидат без verification сдвигает candidate PK относительно verified PK; неправильный candidate ID подтверждённо отвергается FK, правильный verified ID принимается.
+- Количество ID в CandidateEdges / VerifiedEdges не предполагается равным. Канонизация COLMAP pair_id через low/high image_id уже присутствует и не менялась.
+- Следующее действие: зелёный exact-SHA Windows CI, контрольный prerelease ZIP с `[package]`, затем отдельный полевой запуск. Resume должен выбрать базу `20261226_002230_552_cda0e431`; не повторять SIFT/Top-Up и не изменять её файлы. Успешный gate/блоки пока не подтверждены.
