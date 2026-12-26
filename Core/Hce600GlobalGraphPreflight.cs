@@ -182,7 +182,7 @@ public static class Hce600GlobalGraphPreflight
         var geometryTimer = Stopwatch.StartNew();
         SessionBlackBoxLogger.LogStep("HCE600 / Global Graph", "ReadVerifiedGeometry: старт", metrics: new Dictionary<string,string> { ["COLMAP_DB"] = commonDatabasePath, ["Candidates"] = candidates.Count.ToString(CultureInfo.InvariantCulture) });
         progress?.Report($"ReadVerifiedGeometry: старт; кандидатов={candidates.Count:N0}.");
-        var geometryByPair = ReadVerifiedGeometry(commonDatabasePath, candidates, frameIdByVirtual, frameById, token);
+        var geometryByPair = ReadVerifiedGeometry(commonDatabasePath, candidates, frameIdByVirtual, frameById, token, progress);
         geometryTimer.Stop();
         SessionBlackBoxLogger.LogStep("HCE600 / Global Graph", "ReadVerifiedGeometry: финиш", metrics: new Dictionary<string,string> { ["Geometry_Pairs"] = geometryByPair.Count.ToString(CultureInfo.InvariantCulture), ["Elapsed_Seconds"] = geometryTimer.Elapsed.TotalSeconds.ToString("F1", CultureInfo.InvariantCulture) });
         progress?.Report($"ReadVerifiedGeometry: завершено за {geometryTimer.Elapsed.TotalSeconds:F1} с; геометрий={geometryByPair.Count:N0}.");
@@ -384,9 +384,21 @@ public static class Hce600GlobalGraphPreflight
         IReadOnlyList<Hce600GlobalGraphStore.CandidateEdgeRecord> candidates,
         IReadOnlyDictionary<string, string> frameIdByVirtual,
         IReadOnlyDictionary<string, Hce600PooledBlockPlanner.Frame> frameById,
-        CancellationToken token)
+        CancellationToken token, IProgress<string>? progress = null)
     {
         var result = new Dictionary<string, Geometry>(StringComparer.Ordinal);
+        var stageTimer = Stopwatch.StartNew();
+        long lastHeartbeat = DateTime.UtcNow.Ticks;
+        void Heartbeat(string stage, int count)
+        {
+            long now = DateTime.UtcNow.Ticks, previous = Interlocked.Read(ref lastHeartbeat);
+            if (now - previous < TimeSpan.FromSeconds(5).Ticks ||
+                Interlocked.CompareExchange(ref lastHeartbeat, now, previous) != previous) return;
+            string message = $"ReadVerifiedGeometry: {stage}; processed={count:N0}; elapsed={stageTimer.Elapsed.TotalSeconds:F0}s.";
+            progress?.Report(message);
+            SessionBlackBoxLogger.LogStep("HCE600 / Global Graph", "ReadVerifiedGeometry: progress",
+                metrics: new Dictionary<string,string> { ["Stage"] = stage, ["Processed"] = count.ToString(CultureInfo.InvariantCulture), ["Elapsed_Seconds"] = stageTimer.Elapsed.TotalSeconds.ToString("F0", CultureInfo.InvariantCulture) });
+        }
         // Also tolerate callers that accidentally pass a connection string.
         var connectionString = BuildColmapConnectionStringBuilder(databasePath,
             SqliteOpenMode.ReadOnly, includePrivateCache: true).ToString();
@@ -407,6 +419,7 @@ public static class Hce600GlobalGraphPreflight
                     reader.GetString(1).Replace('\\', '/'), reader.GetInt64(2));
                 images[image.Id] = image;
                 imageIdByName[image.Name] = image.Id;
+                if ((images.Count & 1023) == 0) { token.ThrowIfCancellationRequested(); Heartbeat("images", images.Count); }
             }
         }
         using (var command = connection.CreateCommand())
@@ -414,12 +427,17 @@ public static class Hce600GlobalGraphPreflight
             command.CommandText = "SELECT camera_id,model,params FROM cameras";
             using var reader = command.ExecuteReader();
             while (reader.Read())
+            {
+                token.ThrowIfCancellationRequested();
                 cameraById[reader.GetInt64(0)] = ParseCamera(reader.GetInt32(1), (byte[])reader[2]);
+            }
         }
 
         var pairToIds = new Dictionary<long, (string Key, long A, long B)>();
+        int mappedPairCount = 0;
         foreach (var group in candidates.GroupBy(x => PairKey(x.FrameIdA, x.FrameIdB)))
         {
+            if ((++mappedPairCount & 1023) == 0) { token.ThrowIfCancellationRequested(); Heartbeat("pair-id mapping", mappedPairCount); }
             var c = group.First();
             if (!virtualByFrame.TryGetValue(c.FrameIdA, out string? virtualA) ||
                 !virtualByFrame.TryGetValue(c.FrameIdB, out string? virtualB))
@@ -467,6 +485,7 @@ public static class Hce600GlobalGraphPreflight
             {
                 token.ThrowIfCancellationRequested();
                 matchCounts[reader.GetInt64(0)] = reader.GetInt32(1);
+                Heartbeat("matches", matchCounts.Count);
             }
         }
         using (var command = connection.CreateCommand())
@@ -480,6 +499,7 @@ public static class Hce600GlobalGraphPreflight
                 long id = reader.GetInt64(0);
                 geometryRows[id] = (reader.GetInt32(1), ReadNullableBlob(reader, 2),
                     reader.GetInt32(3), ReadNullableBlob(reader, 4));
+                Heartbeat("two_view_geometries", geometryRows.Count);
             }
         }
         var requiredKeypointIds = geometryRows
@@ -518,12 +538,15 @@ public static class Hce600GlobalGraphPreflight
                 token.ThrowIfCancellationRequested();
                 long id = reader.GetInt64(0);
                 keypoints[id] = (reader.GetInt32(1), reader.GetInt32(2), ReadNullableBlob(reader, 3));
+                Heartbeat("keypoints", keypoints.Count);
             }
         }
 
+        int geometryPairsDone = 0;
         foreach (var pair in pairToIds)
         {
             token.ThrowIfCancellationRequested();
+            if ((++geometryPairsDone & 1023) == 0) Heartbeat("triangulation angles", geometryPairsDone);
             if (!geometryRows.TryGetValue(pair.Key, out var row))
             {
                 result[pair.Value.Key] = new Geometry(0, 0,
@@ -545,6 +568,8 @@ public static class Hce600GlobalGraphPreflight
             result[pair.Value.Key] = new Geometry(row.Config, row.Rows,
                 matchCounts.TryGetValue(pair.Key, out int raw) ? raw : 0, angle);
         }
+        stageTimer.Stop();
+        progress?.Report($"ReadVerifiedGeometry: завершено; пар={result.Count:N0}; {stageTimer.Elapsed.TotalSeconds:F1} с.");
         return result;
     }
 
