@@ -107,7 +107,7 @@
                         </WrapPanel>
                         <ListBox x:Name="LstResumeBlocks" Height="190" Margin="0,8,0,0"
                                  Background="#080C14" Foreground="#F8FAFC" BorderBrush="#64748B"
-                                 SelectionMode="Extended">
+                                 SelectionMode="Extended" SelectionChanged="ResumeBlockSelection_Changed">
                             <ListBox.ItemTemplate>
                                 <DataTemplate>
                                     <DockPanel Margin="3">
