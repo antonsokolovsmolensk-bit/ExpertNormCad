@@ -584,8 +584,6 @@ public static partial class Hce600BlockStitchEngine
                     rejectedCameraGuardRadiusMeters = cameraAccuracyOptions.GuardRadiusMeters,
                     groundCorridorRadiusMeters = cameraAccuracyOptions.GroundCorridorRadiusMeters,
                     warningPolicy = "WARN cameras remain in WORKING and must be reviewed in rtk_camera_residuals.csv/.json",
-                    guardRadiusMeters = cameraAccuracyOptions.GuardRadiusMeters,
-                    groundCorridorRadiusMeters = cameraAccuracyOptions.GroundCorridorRadiusMeters,
                     cameraAssignment = "nearest registered camera centre in project E/N; OpenMVS does not expose per-point source-camera provenance",
                     createdUtc = DateTime.UtcNow
                 }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }),
@@ -939,6 +937,10 @@ public static partial class Hce600BlockStitchEngine
             }
 
             Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key, "RUNNING");
+            string selectedModelForRecovery = string.Empty;
+            int registeredImagesForRecovery = 0;
+            bool sparseRegistrationAcceptedForRecovery = false;
+            double? meanReprojectionForRecovery = null;
             try
             {
                 Directory.CreateDirectory(workspace);
@@ -1137,6 +1139,7 @@ public static partial class Hce600BlockStitchEngine
                 // Expand registration against the already extracted features/matches before
                 // OpenMVS so the georeference stage has the maximum available camera poses.
                 string selectedModel = model;
+                selectedModelForRecovery = selectedModel;
                 int selectedRegisteredBeforeImageRegistrator = Hce600SelectedBlockRunner.CountRegisteredImagesInModel(selectedModel);
                 string registeredModel = Path.Combine(workspace, "sparse_registered");
                 if (reuseSavedSparseMapper)
@@ -1180,12 +1183,16 @@ public static partial class Hce600BlockStitchEngine
                     }
                 }
 
+                selectedModelForRecovery = selectedModel;
                 int registeredImages = Hce600SelectedBlockRunner.CountRegisteredImagesInModel(selectedModel);
                 bool sparseRegistrationAccepted = Hce600BlockStitchEngine.IsPooledSparseModelUsable(registeredImages, keys.Length);
+                registeredImagesForRecovery = registeredImages;
+                sparseRegistrationAcceptedForRecovery = sparseRegistrationAccepted;
                 SparseModelReprojectionQuality? reprojectionQuality = null;
                 string? reprojectionQualityWarning = null;
                 try { reprojectionQuality = Hce600BlockStitchEngine.ReadSparseModelReprojectionQuality(selectedModel); }
                 catch (Exception ex) { reprojectionQualityWarning = ex.Message; }
+                meanReprojectionForRecovery = reprojectionQuality?.MeanReprojectionErrorPx;
                 string sparseQaPath = Path.Combine(workspace, "HCE600_SPARSE_MODEL_QA.json");
                 File.WriteAllText(sparseQaPath, System.Text.Json.JsonSerializer.Serialize(new
                 {
@@ -1524,19 +1531,19 @@ public static partial class Hce600BlockStitchEngine
                 {
                     try
                     {
-                        if (sparseRegistrationAccepted &&
-                            reprojectionQuality?.MeanReprojectionErrorPx is double meanReprojection &&
+                        if (sparseRegistrationAcceptedForRecovery &&
+                            meanReprojectionForRecovery is double meanReprojection &&
                             double.IsFinite(meanReprojection) && meanReprojection < 1.0)
                         {
                             string anchorCandidate = Hce600PooledAnchorCandidateLayer.Save(
                                 resultsRoot, preservedDense, blockNumber, blockPlan.Key,
-                                registeredImages, blockControls.Count, meanReprojection,
+                                registeredImagesForRecovery, blockControls.Count, meanReprojection,
                                 "Внутренняя геометрия связного sparse-блока пригодна (mean reprojection < 1 px), " +
                                 "но RTK-центров недостаточно или их точность не позволяет подтвердить посадку в МСК-25. " +
                                 "Требуется независимая посадка по опорным точкам / реперам. " + ex.Message);
                             anchorCandidateSaved = true;
                             anchorCandidateProductPath = anchorCandidate;
-                            report.Add($"[{blockNumber}/{executionBlocks.Count}] ANCHOR_CANDIDATE saved: {anchorCandidate}; mean reprojection={meanReprojection:F3} px; registered={registeredImages}; RTK controls={blockControls.Count}; not eligible for engineering DTM.");
+                            report.Add($"[{blockNumber}/{executionBlocks.Count}] ANCHOR_CANDIDATE saved: {anchorCandidate}; mean reprojection={meanReprojection:F3} px; registered={registeredImagesForRecovery}; RTK controls={blockControls.Count}; not eligible for engineering DTM.");
                         }
                         else
                         {
