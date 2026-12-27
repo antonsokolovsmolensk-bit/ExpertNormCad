@@ -21,14 +21,12 @@ public static class TrafficReportingRules
 
     public static string GetCategoryDisplayName(TrafficVehicleCategory category) => category switch
     {
-        TrafficVehicleCategory.PassengerCar => "Легковой автомобиль",
-        TrafficVehicleCategory.LightTruckOrMinibus => "Лёгкий грузовой автомобиль до 3,5 т / микроавтобус",
+        TrafficVehicleCategory.PassengerCar or TrafficVehicleCategory.LightTruckOrMinibus => "Легковой",
         TrafficVehicleCategory.Bus => "Автобус",
-        TrafficVehicleCategory.TwoAxleHeavyTruck => "Средний грузовой автомобиль, 2 оси",
-        TrafficVehicleCategory.ThreeOrFourAxleTruck => "Тяжёлый грузовой автомобиль, 3–4 оси",
-        TrafficVehicleCategory.FivePlusAxleRoadTrain => "Автопоезд / тягач, 5+ осей",
+        TrafficVehicleCategory.TwoAxleHeavyTruck or TrafficVehicleCategory.ThreeOrFourAxleTruck or
+            TrafficVehicleCategory.FivePlusAxleRoadTrain => "Грузовой",
         TrafficVehicleCategory.Motorcycle => "Мотоцикл",
-        _ => "Прочие ТС"
+        _ => "Прочие"
     };
 
     public static string GetDirectionDisplayName(string direction) => direction switch

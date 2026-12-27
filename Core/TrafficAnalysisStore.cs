@@ -13,7 +13,9 @@ namespace ExpertNormCAD.Core;
 /// this class never discovers, opens, or migrates HCE600 databases.
 /// </summary>
 public sealed record TrafficManualReviewRecord(string TrackerLocalId,
-    TrafficVehicleCategory Category, int? AxleCount, bool Confirmed);
+    TrafficVehicleCategory Category, int? AxleCount, bool Confirmed,
+    byte[]? Fingerprint = null, byte[]? CropJpeg = null, double AspectRatio = 0,
+    string DetectorLabel = "", double Confidence = 0);
 
 public sealed record TrafficManualReviewResult(int UpdatedTracks, int UpdatedCrossings, int IntervalRows);
 
@@ -171,6 +173,7 @@ public static class TrafficAnalysisStore
         if (version < 2)
             ApplyGateIdMigration(connection);
 
+        TrafficVehicleMemoryStore.EnsureSchema(connection);
         return databasePath;
     }
 
@@ -238,6 +241,12 @@ public static class TrafficAnalysisStore
         }
         if (updatedTracks != rows.Length || updatedCrossings < rows.Length)
             throw new InvalidDataException("Manual review did not match every selected track and at least one crossing per track.");
+
+        foreach (var row in rows.Where(x => x.Confirmed && x.AxleCount.HasValue &&
+                     x.Fingerprint is { Length: 8 } && x.CropJpeg is { Length: > 0 }))
+            TrafficVehicleMemoryStore.InsertConfirmedExample(connection, transaction, analysisId,
+                row.Category, row.AxleCount!.Value, row.Fingerprint!, row.CropJpeg!,
+                row.AspectRatio, row.DetectorLabel, row.Confidence);
 
         Execute(connection, transaction, "DELETE FROM traffic_interval_totals WHERE analysis_id=$analysis;",
             ("$analysis", analysisId));

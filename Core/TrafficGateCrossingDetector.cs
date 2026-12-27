@@ -12,6 +12,8 @@ public sealed class TrafficGateCrossingDetector
 {
     private readonly Dictionary<string, TrackGateState> _states = new(StringComparer.Ordinal);
     private readonly HashSet<string> _counted = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, RecentCrossing> _recentCrossings = new(StringComparer.Ordinal);
+    private const double DuplicateRefractorySeconds = 0.35;
     private readonly double _hysteresisPixels;
     private readonly double _minimumSpeedPixelsPerSecond;
 
@@ -79,6 +81,17 @@ public sealed class TrafficGateCrossingDetector
         double crossingX = previous.X + (x - previous.X) * fraction;
         double crossingY = previous.Y + (y - previous.Y) * fraction;
         double crossingTime = previous.TimestampSeconds + elapsed * fraction;
+        string directionKey = gateId + "|" + (previous.Side < side ? "FORWARD" : "REVERSE");
+        if (_recentCrossings.TryGetValue(directionKey, out var recent) &&
+            crossingTime >= recent.TimestampSeconds &&
+            crossingTime - recent.TimestampSeconds < DuplicateRefractorySeconds)
+        {
+            double separation = Math.Sqrt(Math.Pow(crossingX - recent.X, 2) + Math.Pow(crossingY - recent.Y, 2));
+            double duplicateRadius = Math.Max(12.0, Math.Min(recent.BoxWidth, track.Box.Width) * 0.35);
+            if (separation <= duplicateRadius)
+                return null;
+        }
+        _recentCrossings[directionKey] = new RecentCrossing(crossingTime, crossingX, crossingY, track.Box.Width);
         return new TrafficGateCrossingEvent(
             gateId,
             track.TrackId,
@@ -100,6 +113,7 @@ public sealed class TrafficGateCrossingDetector
     }
 
     private readonly record struct TrackGateState(double X, double Y, double TimestampSeconds, int Side);
+    private readonly record struct RecentCrossing(double TimestampSeconds, double X, double Y, double BoxWidth);
 }
 
 public readonly record struct TrafficGate(double X1, double Y1, double X2, double Y2)

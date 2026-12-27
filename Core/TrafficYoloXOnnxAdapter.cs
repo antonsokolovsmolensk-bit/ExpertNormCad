@@ -169,8 +169,21 @@ public sealed class TrafficYoloXOnnxAdapter
         foreach (var item in detections.OrderByDescending(d => d.Confidence))
         {
             bool suppressed = kept.Any(existing =>
-                (_contract.ClassAgnosticNms || existing.ClassId == item.ClassId) &&
-                existing.Box.IntersectionOverUnion(item.Box) > _contract.NmsThreshold);
+            {
+                double iou = existing.Box.IntersectionOverUnion(item.Box);
+                if (iou <= _contract.NmsThreshold) return false;
+                if (_contract.ClassAgnosticNms || existing.ClassId == item.ClassId) return true;
+
+                // Cross-class car/truck duplicates are common in COCO. Suppress only near-identical
+                // boxes with a meaningful confidence winner. Keep car-vs-bus/truck occlusions intact.
+                bool carTruckPair =
+                    (string.Equals(existing.Label, "car", StringComparison.OrdinalIgnoreCase) &&
+                     string.Equals(item.Label, "truck", StringComparison.OrdinalIgnoreCase)) ||
+                    (string.Equals(existing.Label, "truck", StringComparison.OrdinalIgnoreCase) &&
+                     string.Equals(item.Label, "car", StringComparison.OrdinalIgnoreCase));
+                return carTruckPair && iou >= Math.Max(0.78, _contract.NmsThreshold) &&
+                    existing.Confidence - item.Confidence >= 0.08;
+            });
             if (!suppressed) kept.Add(item);
         }
         return kept;
