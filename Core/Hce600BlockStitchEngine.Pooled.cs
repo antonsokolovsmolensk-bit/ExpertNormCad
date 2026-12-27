@@ -1175,24 +1175,37 @@ public static partial class Hce600BlockStitchEngine
                 {
                     // Export the unaligned model only to obtain the exact registered image names.
                     string preAlignTxt = Path.Combine(workspace, "sparse_txt_pre_alignment");
-                    Directory.CreateDirectory(preAlignTxt);
                     // If image_registrator added no cameras, selectedModel is still the untouched
-                    // mapper output. Avoid converting its rewritten output: COLMAP 4.1.1 may
-                    // alter rigs/frames even when the registered camera count is unchanged.
+                    // mapper output. COLMAP 4.1.1 may rewrite rigs/frames even without new images.
                     Directory.CreateDirectory(preAlignTxt);
-                    await Run(colmap, new[]
+                    IReadOnlyList<string> preAlignImageNames;
+                    try
                     {
-                        "model_converter", "--input_path", selectedModel,
-                        "--output_path", preAlignTxt, "--output_type", "TXT"
-                    }, workspace, token, "POOLED", blockNumber, "pooled_model_converter_pre_alignment", progress);
-                    string preAlignImagesTxt = Path.Combine(preAlignTxt, "images.txt");
-                    if (!File.Exists(preAlignImagesTxt))
-                        throw new InvalidDataException("COLMAP model_converter не создал images.txt для model_aligner.");
+                        await Run(colmap, new[]
+                        {
+                            "model_converter", "--input_path", selectedModel,
+                            "--output_path", preAlignTxt, "--output_type", "TXT"
+                        }, workspace, token, "POOLED", blockNumber, "pooled_model_converter_pre_alignment", progress);
+                        string preAlignImagesTxt = Path.Combine(preAlignTxt, "images.txt");
+                        if (!File.Exists(preAlignImagesTxt))
+                            throw new InvalidDataException("COLMAP model_converter не создал images.txt для model_aligner.");
+                        preAlignImageNames = Hce600ColmapGeoreference.ReadRegisteredImageNames(preAlignImagesTxt);
+                    }
+                    catch (OperationCanceledException) { throw; }
+                    catch (Exception converterError)
+                    {
+                        string binaryImages = Path.Combine(selectedModel, "images.bin");
+                        if (!File.Exists(binaryImages))
+                            throw new InvalidDataException("COLMAP model_converter завершился ошибкой, а images.bin для C# fallback отсутствует.", converterError);
+                        preAlignImageNames = Hce600ColmapGeoreference.ReadRegisteredImageNamesFromBinary(binaryImages);
+                        if (preAlignImageNames.Count == 0)
+                            throw new InvalidDataException("C# fallback прочитал ноль зарегистрированных кадров из images.bin.", converterError);
+                        report.Add($"  Pre-alignment model_converter fallback: parsed {preAlignImageNames.Count} registered image names directly from images.bin; converter error: {converterError.Message}");
+                    }
 
                     string alignerReferences = Path.Combine(workspace, "HCE600_MODEL_ALIGNER_REFERENCE_IMAGES.txt");
                     int alignerReferenceCount = blockNamespace.WriteModelAlignerReferenceFile(
-                        alignerReferences, blockControls,
-                        Hce600ColmapGeoreference.ReadRegisteredImageNames(preAlignImagesTxt));
+                        alignerReferences, blockControls, preAlignImageNames);
                     if (alignerReferenceCount < 6)
                         throw new InvalidDataException($"Для COLMAP model_aligner найдено только {alignerReferenceCount} зарегистрированных кадров с E/N/H; требуется минимум 6.");
                     string alignedModel = Path.Combine(workspace, "sparse_aligned_full");
