@@ -1227,6 +1227,7 @@ public static partial class Hce600BlockStitchEngine
                 string localDensePlyPath = Path.Combine(workspace, "openmvs_local", "scene_dense.ply");
                 string pooledSim3TransformPath = Path.Combine(workspace, "HCE600_MODEL_ALIGNER_SIM3.txt");
                 bool requiresFilteredDenseRebuild = false;
+                Hce600RtkCameraResidualReport? residualReportForZoning = null;
                 if (groundRelativeMapper)
                 {
                     // Preserve a local-coordinate dense cloud before any georeference step.
@@ -1363,6 +1364,7 @@ public static partial class Hce600BlockStitchEngine
                     var residualReport = Hce600PooledSparseModelQa.BuildResidualReport(
                         Hce600ColmapGeoreference.ReadRegisteredCameraCenters(fullImagesTxt),
                         blockNamespace, blockControls);
+                    residualReportForZoning = residualReport;
                     string residualCsv = Path.Combine(workspace, "rtk_camera_residuals.csv");
                     string residualJson = Path.Combine(workspace, "rtk_camera_residuals.json");
                     string excludedNames = Path.Combine(workspace, "HCE600_RTK_EXCLUDE_IMAGE_NAMES.txt");
@@ -1476,7 +1478,7 @@ public static partial class Hce600BlockStitchEngine
                 var zones = SaveCameraZonedProducts(georeferencedPly, blockNumber, blockPlan.Key,
                     georeference, Hce600PooledBlockPlanner.ContributesSurfaceProducts(blockPlan),
                     blockNamespace.Bindings.Where(x => blockPlan.Primary.Contains(x.FrameKey, StringComparer.OrdinalIgnoreCase))
-                        .Select(x => x.ColmapImageName).ToArray(), residualReport.Rows);
+                        .Select(x => x.ColmapImageName).ToArray(), residualReportForZoning?.Rows);
                 bool engineeringEligible = zones.WorkingPoints > 0;
                 string overviewOnlyProduct = Path.Combine(resultsRoot, "OVERVIEW",
                     $"block_{blockNumber:D4}_OVERVIEW_ONLY_ТОЛЬКО_ДЛЯ_ОБЗОРНОСТИ.ply");
