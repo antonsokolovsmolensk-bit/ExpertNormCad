@@ -175,6 +175,22 @@ try
             "A record without explicit axle count and confirmation must remain NEEDS_REVIEW.");
     }
 
+    TrafficAnalysisStore.SaveManualReview(databasePath, reviewAnalysis,
+        new[] { new TrafficManualReviewRecord("T-01", TrafficVehicleCategory.Other, null, false, Counted: false) },
+        durationSeconds: 1800);
+    using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+    {
+        DataSource = databasePath, Mode = SqliteOpenMode.ReadOnly, Pooling = false
+    }.ToString()))
+    {
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM traffic_crossings WHERE analysis_id=$analysis AND is_counted=0;";
+        command.Parameters.AddWithValue("$analysis", reviewAnalysis);
+        Require(Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture) == 2,
+            "Manual include/exclude decision for paired-gate candidates was not persisted to every crossing of the TrackId.");
+    }
+
     string repeatedPath = TrafficAnalysisStore.Initialize(objectRoot, objectId);
     Require(string.Equals(databasePath, repeatedPath, StringComparison.OrdinalIgnoreCase),
         "Traffic database path changed between initialization calls.");
@@ -595,7 +611,56 @@ try
         new byte[] { 255, 255, 255, 255, 255, 255, 255, 255 }, 2.1) is null,
         "Vehicle memory must not force a classification when visual similarity is insufficient.");
 
-    Console.WriteLine("Traffic deduplication, passenger-vehicle refinement, confirmed vehicle memory, axle counts, coefficients and core pipeline regression: PASS");
+    // Camera-motion stabilization: stationary road texture shifts with the camera, so the gate must follow it.
+    using (var roadFrame = new Mat(360, 640, MatType.CV_8UC3, Scalar.Black))
+    {
+        for (int i = 0; i < 80; i++)
+        {
+            int x = (i * 73 + 19) % 620;
+            int y = (i * 47 + 23) % 340;
+            Cv2.Rectangle(roadFrame, new Rect(x, y, 8 + i % 9, 8 + i % 7),
+                new Scalar((i * 31) % 255, (i * 67) % 255, (i * 97) % 255), -1);
+            Cv2.Circle(roadFrame, new OpenCvSharp.Point((x + 31) % 640, (y + 17) % 360), 3 + i % 5,
+                new Scalar(255 - (i * 11) % 255, (i * 19) % 255, (i * 43) % 255), 2);
+        }
+        using var shiftedRoad = new Mat();
+        using var shiftMatrix = new Mat(2, 3, MatType.CV_64FC1);
+        shiftMatrix.Set(0, 0, 1.0); shiftMatrix.Set(0, 1, 0.0); shiftMatrix.Set(0, 2, 9.0);
+        shiftMatrix.Set(1, 0, 0.0); shiftMatrix.Set(1, 1, 1.0); shiftMatrix.Set(1, 2, -6.0);
+        Cv2.WarpAffine(roadFrame, shiftedRoad, shiftMatrix, roadFrame.Size());
+        using var stabilizer = new TrafficCameraMotionStabilizer();
+        var initialized = stabilizer.Update(roadFrame);
+        var motion = stabilizer.Update(shiftedRoad);
+        Require(!initialized.Applied && motion.Applied && motion.InlierFeatures >= 12,
+            "Camera-motion stabilizer did not initialize and then recover a robust background transform.");
+        var stablePoint = motion.Transform.Apply(200, 200);
+        Require(Math.Abs(stablePoint.X - 209) < 3.0 && Math.Abs(stablePoint.Y - 194) < 3.0,
+            $"Camera-motion transform did not follow the stationary road features: ({stablePoint.X:F2},{stablePoint.Y:F2}).");
+        var gateBefore = new TrafficGate(100, 150, 500, 150);
+        var gateAfter = motion.Transform.Apply(gateBefore);
+        Require(Math.Abs(gateAfter.Y1 - 144) < 3.0 && Math.Abs(gateAfter.Y2 - 144) < 3.0,
+            "The traffic gate was not translated with the background when the camera shifted.");
+    }
+
+    // Paired gate: the same TrackId and normalized direction confirms a passage; an unmatched detection remains review-only.
+    var pairReconciler = new TrafficPairedGateReconciler(new TrafficGatePairSettings("MAIN", "CONTROL", 0.2, 30));
+    var mainPassage = new TrafficGateCrossingEvent("MAIN", "T-25", TrafficCrossingDirection.Forward,
+        10, 100, 100, 40, 2, "car", .9);
+    var controlPassage = mainPassage with { GateId = "CONTROL", TimestampSeconds = 15, ImageY = 180 };
+    Require(!pairReconciler.Observe(mainPassage, "INBOUND").Confirmed,
+        "The first event at a paired gate must remain pending until the control gate confirms it.");
+    var pairedResult = pairReconciler.Observe(controlPassage, "INBOUND");
+    Require(pairedResult.Confirmed && pairedResult.MatchedGateId == "MAIN" &&
+            pairReconciler.IsConfirmed("MAIN", "T-25", "INBOUND") &&
+            pairReconciler.IsConfirmed("CONTROL", "T-25", "INBOUND"),
+        "The paired gate did not confirm the same TrackId and direction within the configured travel window.");
+    var unpairedPassage = mainPassage with { TrackId = "T-249", TimestampSeconds = 25 };
+    pairReconciler.Observe(unpairedPassage, "OUTBOUND");
+    Require(pairReconciler.Complete().Count == 1 &&
+            !pairReconciler.IsConfirmed("MAIN", "T-249", "OUTBOUND"),
+        "An event without a second-gate confirmation must remain an uncounted review candidate.");
+
+    Console.WriteLine("Traffic deduplication, paired gates, camera stabilization, passenger-vehicle refinement, confirmed vehicle memory, axle counts, coefficients and core pipeline regression: PASS");
 }
 finally
 {

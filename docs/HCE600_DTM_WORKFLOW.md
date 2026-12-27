@@ -1593,3 +1593,12 @@ A block-local database.db and its -wal / -shm sidecars remain eligible for clean
 - Manual axle selector: 2, 3, 4, 5, 6+ (6 is the stored bucket for 6 or more); manual edits propagate across the same Track ID, persist in the review store, and rebuild the lower interval/ПОС-АД summary.
 - Automatic axle values are integer-only and limited to 2–6. Values outside this range are not accepted as a valid estimate and remain subject to review.
 - YOLOX confidence floor and ByteTrack low-score threshold are 0.15. Cross-class car/truck NMS uses IoU 0.65 so detections with smaller partial overlaps are retained.
+
+
+## Traffic field improvements — camera stabilization and paired gate validation (28.12.2026)
+
+- Each gate keeps its user-drawn reference line independently. During analysis, per-frame camera motion is estimated from stationary background features using pyramidal optical flow and a robust similarity transform; tracked vehicle bounding boxes are masked before feature detection. The estimated transform is applied to each gate's current-frame geometry, not to the stored reference geometry. Frames with insufficient inliers or implausible motion are rejected without moving the gate.
+- An optional primary/control gate pair validates passages by the same TrackId, normalized travel direction, and a bounded time interval. Events wait for the second gate before entering counted interval totals. Unmatched events remain visible in the online journal as candidates and are excluded from totals until manually accepted. This is conservative validation, not cross-camera re-identification; a lost/reassigned TrackId remains a review case.
+- Manual category and axle corrections remain in the object-scoped Traffic SQLite store and vehicle exemplar memory. Axle values are constrained to integer buckets 2–6 (6 means 6+); automatic outliers are rejected. Manual include/exclude decisions for paired-gate candidates are persisted through the same review transaction.
+- Track ID sorting compares numeric suffixes rather than lexical text. The lower ПОС АД summary exposes the direction display value and aggregates equal gate/interval/direction/category/axle rows.
+- Regression fixtures cover translated road texture and gate transform, paired-gate confirmation/unmatched candidate behavior, manual count persistence, axle range, and existing category/axle correction behavior. Real-video acceptance remains separate from synthetic regression and requires the field video 1.mp4 (2560×1440).

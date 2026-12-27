@@ -15,7 +15,7 @@ namespace ExpertNormCAD.Core;
 public sealed record TrafficManualReviewRecord(string TrackerLocalId,
     TrafficVehicleCategory Category, int? AxleCount, bool Confirmed,
     byte[]? Fingerprint = null, byte[]? CropJpeg = null, double AspectRatio = 0,
-    string DetectorLabel = "", double Confidence = 0, bool ManualCorrection = false);
+    string DetectorLabel = "", double Confidence = 0, bool ManualCorrection = false, bool Counted = true);
 
 public sealed record TrafficManualReviewResult(int UpdatedTracks, int UpdatedCrossings, int IntervalRows);
 
@@ -203,8 +203,8 @@ public static class TrafficAnalysisStore
                 throw new InvalidDataException("Manual review contains an empty TrackId.");
             if (!Enum.IsDefined(row.Category))
                 throw new InvalidDataException("Manual review contains an unknown traffic category.");
-            if (row.AxleCount.HasValue && row.AxleCount.Value is < 2 or > 12)
-                throw new InvalidDataException($"Axle count for TrackId {row.TrackerLocalId} must be between 2 and 12.");
+            if (row.AxleCount.HasValue && row.AxleCount.Value is < 2 or > 6)
+                throw new InvalidDataException($"Axle count for TrackId {row.TrackerLocalId} must be between 2 and 6 (6 means 6+).");
         }
 
         var builder = new SqliteConnectionStringBuilder
@@ -232,11 +232,11 @@ public static class TrafficAnalysisStore
                 ("$review", reviewStatus), ("$analysis", analysisId), ("$local", row.TrackerLocalId));
             updatedCrossings += Execute(connection, transaction, """
                 UPDATE traffic_crossings
-                SET vehicle_category=$category, axle_count=$axles, equivalent_factor=$factor
+                SET vehicle_category=$category, axle_count=$axles, equivalent_factor=$factor, is_counted=$counted
                 WHERE analysis_id=$analysis AND track_id=$track;
                 """, ("$category", category),
                 ("$axles", row.AxleCount.HasValue ? (object)row.AxleCount.Value : DBNull.Value),
-                ("$factor", TrafficReportingRules.GetEquivalentFactor(row.Category)),
+                ("$factor", TrafficReportingRules.GetEquivalentFactor(row.Category)), ("$counted", row.Counted ? 1 : 0),
                 ("$analysis", analysisId), ("$track", trackId));
         }
         if (updatedTracks != rows.Length || updatedCrossings < rows.Length)
