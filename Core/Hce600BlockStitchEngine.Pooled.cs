@@ -1132,56 +1132,60 @@ public static partial class Hce600BlockStitchEngine
                 report.Add($"  Sparse registration QA: {registeredImages}/{keys.Length} ({registeredImages / (double)keys.Length:P1}); benchmark targets: registration >=98%={(benchmarkRegistrationTargetMet ? "PASS" : "NOT MET")}, mean reprojection <1 px={(benchmarkReprojectionTargetMet ? "PASS" : "NOT MET")}; mean error={(reprojectionQuality?.MeanReprojectionErrorPx is double meanError ? meanError.ToString("F3", CultureInfo.InvariantCulture) + " px" : "n/a")}; matcher={matcherStopwatch.Elapsed}; mapper={mapperStopwatch.Elapsed} ({mapperCommand}); minimum={minimumRegisteredImages}; {sparseQaPath}");
                 if (reprojectionQualityWarning is not null)
                     report.Add("  Sparse reprojection QA warning: " + reprojectionQualityWarning);
-                // Export the unaligned model only to obtain the exact registered image names.
-                string preAlignTxt = Path.Combine(workspace, "sparse_txt_pre_alignment");
-                await Run(colmap, new[]
+                string imagesTxt;
+                if (groundRelativeMapper)
                 {
-                    "model_converter", "--input_path", selectedModel,
-                    "--output_path", preAlignTxt, "--output_type", "TXT"
-                }, workspace, token, "POOLED", blockNumber, "pooled_model_converter_pre_alignment", progress);
-                string preAlignImagesTxt = Path.Combine(preAlignTxt, "images.txt");
-                if (!File.Exists(preAlignImagesTxt))
-                    throw new InvalidDataException("COLMAP model_converter не создал images.txt для model_aligner.");
+                    // Export the unaligned model only to obtain the exact registered image names.
+                    string preAlignTxt = Path.Combine(workspace, "sparse_txt_pre_alignment");
+                    await Run(colmap, new[]
+                    {
+                        "model_converter", "--input_path", selectedModel,
+                        "--output_path", preAlignTxt, "--output_type", "TXT"
+                    }, workspace, token, "POOLED", blockNumber, "pooled_model_converter_pre_alignment", progress);
+                    string preAlignImagesTxt = Path.Combine(preAlignTxt, "images.txt");
+                    if (!File.Exists(preAlignImagesTxt))
+                        throw new InvalidDataException("COLMAP model_converter не создал images.txt для model_aligner.");
 
-                string alignerReferences = Path.Combine(workspace, "HCE600_MODEL_ALIGNER_REFERENCE_IMAGES.txt");
-                int alignerReferenceCount = blockNamespace.WriteModelAlignerReferenceFile(
-                    alignerReferences, blockControls,
-                    Hce600ColmapGeoreference.ReadRegisteredImageNames(preAlignImagesTxt));
-                if (alignerReferenceCount < 6)
-                    throw new InvalidDataException($"Для COLMAP model_aligner найдено только {alignerReferenceCount} зарегистрированных кадров с E/N/H; требуется минимум 6.");
-                string alignedModel = Path.Combine(workspace, "sparse_aligned");
-                if (Directory.Exists(alignedModel))
-                    Hce600BlockFileMutation.ExecuteWithAttributeResetRetry(
-                        () => Directory.Delete(alignedModel, recursive: true), alignedModel);
-                string alignerTransform = Path.Combine(workspace, "HCE600_MODEL_ALIGNER_SIM3.txt");
-                await Run(colmap, new[]
-                {
-                    "model_aligner",
-                    "--input_path", selectedModel,
-                    "--output_path", alignedModel,
-                    "--ref_images_path", alignerReferences,
-                    "--ref_is_gps", "0",
-                    "--alignment_type", "custom",
-                    "--alignment_max_error", "1.0",
-                    "--min_common_images", "6",
-                    "--estimate_scale", "1",
-                    "--transform_path", alignerTransform
-                }, workspace, token, "POOLED", blockNumber, "pooled_model_aligner", progress);
-                if (!File.Exists(Path.Combine(alignedModel, "images.bin")) ||
-                    !File.Exists(Path.Combine(alignedModel, "cameras.bin")) ||
-                    !File.Exists(Path.Combine(alignedModel, "points3D.bin")))
-                    throw new InvalidDataException("COLMAP model_aligner не создал полную Sim3-привязанную sparse-модель.");
-                selectedModel = alignedModel;
-                report.Add($"  COLMAP model_aligner: local Cartesian E/N/H; RANSAC alignment_max_error=1.0 m; reference camera centers={alignerReferenceCount}; Sim3={alignerTransform}.");
+                    string alignerReferences = Path.Combine(workspace, "HCE600_MODEL_ALIGNER_REFERENCE_IMAGES.txt");
+                    int alignerReferenceCount = blockNamespace.WriteModelAlignerReferenceFile(
+                        alignerReferences, blockControls,
+                        Hce600ColmapGeoreference.ReadRegisteredImageNames(preAlignImagesTxt));
+                    if (alignerReferenceCount < 6)
+                        throw new InvalidDataException($"Для COLMAP model_aligner найдено только {alignerReferenceCount} зарегистрированных кадров с E/N/H; требуется минимум 6.");
+                    string alignedModel = Path.Combine(workspace, "sparse_aligned");
+                    if (Directory.Exists(alignedModel))
+                        Hce600BlockFileMutation.ExecuteWithAttributeResetRetry(
+                            () => Directory.Delete(alignedModel, recursive: true), alignedModel);
+                    string alignerTransform = Path.Combine(workspace, "HCE600_MODEL_ALIGNER_SIM3.txt");
+                    await Run(colmap, new[]
+                    {
+                        "model_aligner",
+                        "--input_path", selectedModel,
+                        "--output_path", alignedModel,
+                        "--ref_images_path", alignerReferences,
+                        "--ref_is_gps", "0",
+                        "--alignment_type", "custom",
+                        "--alignment_max_error", "1.0",
+                        "--min_common_images", "6",
+                        "--estimate_scale", "1",
+                        "--transform_path", alignerTransform
+                    }, workspace, token, "POOLED", blockNumber, "pooled_model_aligner", progress);
+                    if (!File.Exists(Path.Combine(alignedModel, "images.bin")) ||
+                        !File.Exists(Path.Combine(alignedModel, "cameras.bin")) ||
+                        !File.Exists(Path.Combine(alignedModel, "points3D.bin")))
+                        throw new InvalidDataException("COLMAP model_aligner не создал полную Sim3-привязанную sparse-модель.");
+                    selectedModel = alignedModel;
+                    report.Add($"  COLMAP model_aligner: local Cartesian E/N/H; RANSAC alignment_max_error=1.0 m; reference camera centers={alignerReferenceCount}; Sim3={alignerTransform}.");
+                }
 
                 await Run(colmap, new[]
                 {
                     "model_converter", "--input_path", selectedModel,
                     "--output_path", txt, "--output_type", "TXT"
                 }, workspace, token, "POOLED", blockNumber, "pooled_model_converter", progress);
-                string imagesTxt = Path.Combine(txt, "images.txt");
+                imagesTxt = Path.Combine(txt, "images.txt");
                 if (!File.Exists(imagesTxt))
-                    throw new InvalidDataException("COLMAP model_converter не создал images.txt после model_aligner.");
+                    throw new InvalidDataException("COLMAP model_converter не создал images.txt после SfM/model_aligner.");
 
                 await Run(colmap, new[]
                 {
@@ -1202,17 +1206,20 @@ public static partial class Hce600BlockStitchEngine
                     throw new InvalidOperationException("OpenMVS pooled dense reconstruction failed: " + dense.Message);
 
                 StartStage(6);
-                // OpenMVS consumed the already aligned sparse model, so its dense cloud
-                // is already in local E/N/H. Run the existing camera-residual/zone QA without
-                // applying a second transform to the dense coordinates.
+                // For GroundHce600, OpenMVS consumed the model_aligner output, so its
+                // dense cloud is already in local E/N/H. Keep the existing per-camera QA
+                // and zone classification, but do not apply a second transform to the PLY.
                 var georeference = blockNamespace.TryGeoreferenceBlock(imagesTxt, imageDir,
                     blockControls, dense.DensePlyPath, georeferencedPly,
                     Path.Combine(workspace, "HCE600_GEOREFERENCING_REPORT.csv"),
-                    cameraAccuracyOptions, writeGeoreferencedPly: false);
+                    cameraAccuracyOptions, writeGeoreferencedPly: !groundRelativeMapper);
                 if (!georeference.Success)
-                    throw new InvalidOperationException("Pooled post-alignment camera QA failed: " + georeference.Message);
-                File.Copy(dense.DensePlyPath, georeferencedPly, overwrite: true);
-                georeference.GeoreferencedPlyPath = georeferencedPly;
+                    throw new InvalidOperationException("Pooled E/N/H camera QA failed: " + georeference.Message);
+                if (groundRelativeMapper)
+                {
+                    File.Copy(dense.DensePlyPath, georeferencedPly, overwrite: true);
+                    georeference.GeoreferencedPlyPath = georeferencedPly;
+                }
 
                 Hce600GeoreferencedBlockCatalog.WriteManifest(workspace, blockPlan.Key,
                     sourceImages.Length, georeference, sourceImages);
