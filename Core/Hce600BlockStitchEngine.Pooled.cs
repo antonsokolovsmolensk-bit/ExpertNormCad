@@ -671,8 +671,8 @@ public static partial class Hce600BlockStitchEngine
                     completed++;
                     report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: camera QA unavailable; preserved in OVERVIEW. {cameraQa.Message}");
                 }
-                string existingCleanup = TryCleanupCompletedPooledBlockDatabase(
-                    outputRoot, workspace, inspection.PointCloudPath);
+                string existingCleanup = CleanupCompletedPooledBlockDatabaseCopies(
+                    outputRoot, blockId, blockPlan.Key);
                 if (!string.IsNullOrWhiteSpace(existingCleanup))
                     report.Add("  Pooled DB cleanup: " + existingCleanup);
                 QueueBlockDiagnostics(cameraQa.Success && cameraQa.CameraAccuracy.Count > 0
@@ -1329,8 +1329,8 @@ public static partial class Hce600BlockStitchEngine
                 completed++;
                 string completionMessage = $"{(engineeringEligible ? "WORKING" : "OVERVIEW")}; frames={keys.Length}; controls={georeference.InlierCameraControls}/{georeference.MatchedCameraControls}; RMS EN={georeference.RmsResidual:F3}; RMS H={georeference.RmsHeightResidual:F3}.";
                 report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: {(blockPlan.IsBridge ? "BRIDGE/TIE-ONLY" : "SURFACE")}; {completionMessage}");
-                string databaseCleanup = TryCleanupCompletedPooledBlockDatabase(
-                    outputRoot, workspace, georeferencedPly);
+                string databaseCleanup = CleanupCompletedPooledBlockDatabaseCopies(
+                    outputRoot, blockId, blockPlan.Key);
                 if (!string.IsNullOrWhiteSpace(databaseCleanup))
                 {
                     report.Add("  Pooled DB cleanup: " + databaseCleanup);
@@ -1435,6 +1435,33 @@ public static partial class Hce600BlockStitchEngine
         progress?.Report($"Pooled processing finished: {completed} completed, {skipped} skipped, {failed} failed/needs-review.");
         return string.Join(Environment.NewLine, report) + Environment.NewLine + "Report: " + reportPath;
     }
+    /// <summary>
+    /// Cleans DB copies only from workspaces whose own canonical georeferenced PLY and QA manifest
+    /// pass the catalog readiness check. Includes prior versioned run workspaces for this BlockKey.
+    /// </summary>
+    public static string CleanupCompletedPooledBlockDatabaseCopies(
+        string outputRoot, string blockId, string blockKey)
+    {
+        string pooledRoot = Path.GetFullPath(Path.Combine(outputRoot, "_PROCESS_QUEUE", "POOLED_BLOCKS"));
+        if (!Directory.Exists(pooledRoot)) return "SKIPPED: POOLED_BLOCKS does not exist.";
+        var messages = new List<string>();
+        foreach (string workspace in Directory.EnumerateDirectories(pooledRoot, blockId + "*", SearchOption.TopDirectoryOnly))
+        {
+            string name = Path.GetFileName(workspace);
+            if (!name.Equals(blockId, StringComparison.OrdinalIgnoreCase) &&
+                !name.StartsWith(blockId + "_RUN_", StringComparison.OrdinalIgnoreCase))
+                continue;
+            var inspection = Hce600GeoreferencedBlockCatalog.Inspect(workspace, blockKey);
+            if (!inspection.IsReady) continue;
+            string result = TryCleanupCompletedPooledBlockDatabase(
+                outputRoot, workspace, inspection.PointCloudPath);
+            messages.Add(name + ": " + result);
+        }
+        return messages.Count == 0
+            ? "No workspace with a verified georeferenced PLY/QA manifest was eligible for database cleanup."
+            : string.Join(" | ", messages);
+    }
+
     /// <summary>
     /// Removes only the disposable per-block COLMAP database after the canonical,
     /// georeferenced dense cloud has been verified. The shared Global Graph DB is never eligible.
