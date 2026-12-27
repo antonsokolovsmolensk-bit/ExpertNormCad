@@ -670,9 +670,11 @@ CREATE TABLE descriptors(image_id INTEGER PRIMARY KEY, rows INTEGER NOT NULL);";
             runningItem.ImagePaths.Count == 8,
             "Pooled inspection UI must expose the running status and the complete Primary/Context frame inventory.");
         Require(string.Equals(runningItem.WorkspacePath, latestRunWorkspace, StringComparison.OrdinalIgnoreCase) &&
-            runningItem.OutputSummary.Contains("database.db=есть", StringComparison.Ordinal) &&
-            runningItem.PlannerParameters.Contains("Ярус H=2", StringComparison.Ordinal),
-            "Pooled inspection must resolve the latest preserved _RUN_ workspace and expose planner/output details.");
+            runningItem.OutputSummary.Contains(Path.Combine(latestRunWorkspace, "database.db"), StringComparison.OrdinalIgnoreCase) &&
+            runningItem.PlannerParameters.Contains("Ярус H=2", StringComparison.Ordinal) &&
+            runningItem.PrimaryFrameKeys.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries).Length == 6 &&
+            runningItem.ContextFrameKeys.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries).Length == 2,
+            "Pooled inspection must resolve the latest preserved _RUN_ workspace and expose planner/output paths and exact Primary/Context membership.");
     }
 
     private static void TestResumePrefersLatestTopUpDatabase(string root)
