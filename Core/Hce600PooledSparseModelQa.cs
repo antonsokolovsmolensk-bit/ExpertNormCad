@@ -191,9 +191,10 @@ public static class Hce600PooledSparseModelQa
     private static ParsedModel ReadModel(string imagesPath, string pointsPath)
     {
         var images = new Dictionary<int, (double X, double Y, double Z)>();
-        foreach (string raw in File.ReadLines(imagesPath))
+        string[] imageLines = File.ReadAllLines(imagesPath);
+        for (int lineIndex = 0; lineIndex < imageLines.Length; lineIndex++)
         {
-            string line = raw.Trim();
+            string line = imageLines[lineIndex].Trim();
             if (line.Length == 0 || line.StartsWith("#", StringComparison.Ordinal)) continue;
             string[] p = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
             if (p.Length < 10 || !int.TryParse(p[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int id) ||
@@ -211,6 +212,7 @@ public static class Hce600PooledSparseModelQa
                 Y: -(r[0,1] * tx + r[1,1] * ty + r[2,1] * tz),
                 Z: -(r[0,2] * tx + r[1,2] * ty + r[2,2] * tz));
             images[id] = center;
+            if (lineIndex + 1 < imageLines.Length) lineIndex++; // skip the 2D observations line
         }
 
         var parent = images.Keys.ToDictionary(id => id, id => id);

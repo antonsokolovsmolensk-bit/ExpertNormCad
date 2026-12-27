@@ -209,7 +209,10 @@ public sealed class Hce600PooledFrameNamespace
         int rows = 0;
         foreach (Binding binding in _byFrameKey.Values.OrderBy(x => x.ColmapImageName, StringComparer.Ordinal))
         {
-            if (!localControls.TryGetValue(binding.FrameKey, out LocalControl? control))
+            if (!localControls.TryGetValue(binding.FrameKey, out LocalControl? control) ||
+                control.Northing is not double north || control.Easting is not double east ||
+                control.Elevation is not double height || !double.IsFinite(north) ||
+                !double.IsFinite(east) || !double.IsFinite(height))
                 continue;
             csv.AppendLine(string.Join(",", new[]
             {
