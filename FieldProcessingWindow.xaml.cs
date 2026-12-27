@@ -1596,6 +1596,37 @@ namespace ExpertNormCAD
             try
             {
                 TxtInventory.Clear();
+
+                // In pooled resume mode, load the saved manifest and its block workspaces
+                // before starting any expensive intake, matching, Mapper or OpenMVS work.
+                // Inspection is read-only and runs off the WPF dispatcher.
+                if (pooledMode && resumePooled)
+                {
+                    TxtHce600Progress.Text = "Pooled: чтение manifest и состояний POOLED_BLOCKS…";
+                    var pooledPreflight = await Task.Run(() =>
+                        Hce600PooledResumeInspection.Inspect(output,
+                            message => TxtScanStatus.Text = message), CancellationToken.None);
+                    _resumeInspection = null;
+                    _resumeIsPooled = true;
+                    _resumeQueue = pooledPreflight.Queue;
+                    _resumeOutputRoot = output;
+                    LstResumeBlocks.ItemsSource = null;
+                    LstResumeBlocks.ItemsSource = pooledPreflight.Queue.Blocks;
+                    UpdateResumeBlockSelection();
+                    TxtResumeStatus.Text = $"Pooled preflight загружен до расчётов: блоков {pooledPreflight.Queue.Blocks.Count}; COLMAP {pooledPreflight.ColmapReady}; OpenMVS {pooledPreflight.OpenMvsReady}; dense {pooledPreflight.DenseReady}; QA {pooledPreflight.GeoreferenceReady}.";
+                    TxtInventory.AppendText("POOLED AUTO-PREFLIGHT — READ ONLY" + Environment.NewLine +
+                        $"Blocks={pooledPreflight.Queue.Blocks.Count}; COLMAP={pooledPreflight.ColmapReady}; OpenMVS={pooledPreflight.OpenMvsReady}; dense={pooledPreflight.DenseReady}; georeference QA={pooledPreflight.GeoreferenceReady}" + Environment.NewLine +
+                        "Manifest и POOLED_BLOCKS/workspaces прочитаны до запуска расчётов; идентификаторы блоков сохранены." + Environment.NewLine);
+                }
+                else if (!pooledMode)
+                {
+                    _resumeInspection = null;
+                    _resumeQueue = null;
+                    _resumeOutputRoot = null;
+                    _resumeIsPooled = false;
+                    LstResumeBlocks.ItemsSource = null;
+                }
+
                 IProgress<string> progress = new Progress<string>(message =>
                 {
                     if (message.StartsWith("[РЕСУРСЫ] ", StringComparison.Ordinal))
