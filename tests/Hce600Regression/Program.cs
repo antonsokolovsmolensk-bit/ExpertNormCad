@@ -25,6 +25,7 @@ try
     Hce600GlobalGraphRegression.Run(root);
     TestPhotoFilter(root);
     TestPhotogrammetryWatchdogPolicy();
+    TestPooledGlobalRunRetention(root);
     TestSmartFrameFilter(root);
     TestGeoreference(root);
     TestColmapBinaryImageNameReader(root);
@@ -745,6 +746,28 @@ static void TestHce600PooledResumeInspection(string root)
         "Pooled inspection must expose saved NEEDS_REVIEW blocks as [ДОПРИВЯЗКА] with the stored reason.");
     Require(string.Equals(before, after, StringComparison.Ordinal),
         "Pooled read-only inspection must not mutate pooled-queue-state.v2.json.");
+}
+
+static void TestPooledGlobalRunRetention(string root)
+{
+    string parent = Path.Combine(root, "pooled-global-retention");
+    string active = Path.Combine(parent, "HCE600_Stitch_Pooled_GLOBAL_20261227_230000_000");
+    string protectedBlockOne = Path.Combine(parent, "HCE600_Stitch_Pooled_GLOBAL_20261227_070123_044");
+    string obsolete = Path.Combine(parent, "HCE600_Stitch_Pooled_GLOBAL_20261226_120000_000");
+    Directory.CreateDirectory(active);
+    Directory.CreateDirectory(protectedBlockOne);
+    Directory.CreateDirectory(obsolete);
+    File.WriteAllText(Path.Combine(protectedBlockOne, "preserve.txt"), "439/475");
+    File.WriteAllText(Path.Combine(obsolete, "obsolete.txt"), "old");
+
+    string result = Hce600BlockStitchEngine.CleanupOldPooledGlobalRuns(parent, active, protectedBlockOne);
+    Require(Directory.Exists(active) && Directory.Exists(protectedBlockOne) &&
+            File.Exists(Path.Combine(protectedBlockOne, "preserve.txt")) && !Directory.Exists(obsolete),
+        "Pooled retention must preserve the active run and the explicitly protected Block 1 run while removing stale pooled-global siblings.");
+    Require(Directory.GetDirectories(parent, "HCE600_Stitch_Pooled_GLOBAL_*", SearchOption.TopDirectoryOnly).Length == 2,
+        "Pooled retention must leave no more than the active run and one previous backup.");
+    Require(result.Contains("removed=1", StringComparison.Ordinal),
+        "Pooled retention diagnostics must report the removed stale run.");
 }
 
 static void TestHce600PooledExecutionLegacyGuard(string root)
@@ -2479,6 +2502,12 @@ static void TestPhotogrammetryWatchdogPolicy()
         "Watchdog must enforce the overall per-stage emergency timeout.");
     Require(PhotogrammetryWatchdogPolicy.MatchesImporterTimeout == TimeSpan.FromHours(2),
         "matches_importer must have a two-hour emergency timeout.");
+    Require(!PhotogrammetryWatchdogPolicy.ShouldFailBalancedJobObject(rootAssignedToJobObject: true, rootExitedSuccessfully: false),
+        "A root process already attached to the Job Object must not fail because a short-lived child disappeared during assignment.");
+    Require(!PhotogrammetryWatchdogPolicy.ShouldFailBalancedJobObject(rootAssignedToJobObject: false, rootExitedSuccessfully: true),
+        "A launcher that already exited successfully must not be reported as a CPU cap failure.");
+    Require(PhotogrammetryWatchdogPolicy.ShouldFailBalancedJobObject(rootAssignedToJobObject: false, rootExitedSuccessfully: false),
+        "A live root process without Job Object assignment must remain a blocking Balanced-mode failure.");
 }
 static void TestPhotoFilter(string root)
 {

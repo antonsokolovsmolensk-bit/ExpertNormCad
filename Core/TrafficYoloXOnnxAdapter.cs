@@ -174,14 +174,14 @@ public sealed class TrafficYoloXOnnxAdapter
                 if (iou <= _contract.NmsThreshold) return false;
                 if (_contract.ClassAgnosticNms || existing.ClassId == item.ClassId) return true;
 
-                // Cross-class car/truck duplicates are common in COCO. Suppress only near-identical
-                // boxes with a meaningful confidence winner. Keep car-vs-bus/truck occlusions intact.
+                // Cross-class car/truck suppression uses the configured 0.65 IoU threshold,
+                // so partially overlapping vehicles are not discarded as near-duplicates.
                 bool carTruckPair =
                     (string.Equals(existing.Label, "car", StringComparison.OrdinalIgnoreCase) &&
                      string.Equals(item.Label, "truck", StringComparison.OrdinalIgnoreCase)) ||
                     (string.Equals(existing.Label, "truck", StringComparison.OrdinalIgnoreCase) &&
                      string.Equals(item.Label, "car", StringComparison.OrdinalIgnoreCase));
-                return carTruckPair && iou >= Math.Max(0.78, _contract.NmsThreshold) &&
+                return carTruckPair && iou >= _contract.NmsThreshold &&
                     existing.Confidence - item.Confidence >= 0.08;
             });
             if (!suppressed) kept.Add(item);

@@ -269,7 +269,7 @@ try
 
     // Two-stage ByteTrack association keeps a stable TrackId through high- and low-score detections.
     var tracker = new TrafficByteTrack(
-        highThreshold: 0.50, lowThreshold: 0.10, newTrackThreshold: 0.60,
+        highThreshold: 0.50, lowThreshold: 0.15, newTrackThreshold: 0.60,
         matchIouThreshold: 0.20, maxLostFrames: 5);
     var tracked1 = tracker.Update(new[]
     {
@@ -285,7 +285,7 @@ try
         "ByteTrack did not preserve TrackId across adjacent frames.");
     var tracked3 = tracker.Update(new[]
     {
-        new TrafficDetection(new TrafficBoundingBox(7, 0, 17, 20), 0.22, 2, "car")
+        new TrafficDetection(new TrafficBoundingBox(7, 0, 17, 20), 0.18, 2, "car")
     });
     Require(tracked3.Count == 1 && tracked3[0].TrackId == stableTrackId,
         "ByteTrack low-confidence second-stage association failed.");
@@ -504,8 +504,9 @@ try
             Math.Abs(TrafficReportingRules.GetEquivalentFactor(TrafficVehicleCategory.Bus) - 2.5) < 1e-9 &&
             Math.Abs(TrafficReportingRules.GetEquivalentFactor(TrafficVehicleCategory.Motorcycle) - 0.5) < 1e-9,
         "Traffic equivalent factors do not match the project profile.");
-    Require(TrafficReportingRules.GetAxleDisplayName(5) == "5" && TrafficReportingRules.GetAxleDisplayName(4) == "4",
-        "The report must display the exact confirmed axle count.");
+    Require(TrafficReportingRules.GetAxleDisplayName(5) == "5" && TrafficReportingRules.GetAxleDisplayName(4) == "4" &&
+            TrafficReportingRules.GetAxleDisplayName(6) == "6+",
+        "The report must display exact counts through five axles and the 6+ bucket.");
     Require(Math.Abs(TrafficReportingRules.ToAverageDailyTraffic(900, 0.09) - 10000) < 1e-9,
         "Peak-hour to average-daily conversion must divide by the peak-hour share.");
     Require(TrafficVehicleClassifier.MapCategory("motorcycle") == TrafficVehicleCategory.Motorcycle &&
@@ -523,6 +524,10 @@ try
         new TrafficAxleEvidence(0, 0, WheelsOccluded: true, VehicleFullyVisible: false));
     var motorcycleDefault = TrafficVehicleClassifier.Classify(TrafficVehicleCategory.Motorcycle, .95,
         new TrafficAxleEvidence(0, 0, WheelsOccluded: true, VehicleFullyVisible: false));
+    var impossibleBusAxles = TrafficVehicleClassifier.Classify(TrafficVehicleCategory.Bus, .95,
+        new TrafficAxleEvidence(36, .95, WheelsOccluded: false, VehicleFullyVisible: true));
+    Require(impossibleBusAxles.AxleCount is null && impossibleBusAxles.ReviewReason == "AXLE_COUNT_OUT_OF_RANGE",
+        "Automatic bus axle estimates above six must be rejected and left for manual review.");
     Require(passengerDefault.AxleCount == 2 && motorcycleDefault.AxleCount == 2 &&
             passengerDefault.AxleStatus == TrafficAxleReviewStatus.Confirmed &&
             motorcycleDefault.AxleStatus == TrafficAxleReviewStatus.Confirmed,

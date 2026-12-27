@@ -25,6 +25,9 @@ namespace ExpertNormCAD.Engines
             elapsed >= totalTimeout ||
             (cpuIsNearZero && zeroCpu >= ZeroCpuLimit) ||
             outputAndFileIdle >= OutputAndFileIdleLimit;
+
+        public static bool ShouldFailBalancedJobObject(bool rootAssignedToJobObject, bool rootExitedSuccessfully) =>
+            !rootAssignedToJobObject && !rootExitedSuccessfully;
     }
 
     /// <summary>
@@ -159,14 +162,29 @@ namespace ExpertNormCAD.Engines
                 // Assign immediately after Start: all subsequently spawned descendants inherit the Job Object.
                 cpuJobLimiter = PhotogrammetryJobCpuLimiter.TryAssign(process, out string cpuBudgetStatus);
                 WriteLine("resource-policy", cpuBudgetStatus);
-                if (AppSettingsManager.Current.Hce600BalancedModeEnabled &&
-                    (cpuJobLimiter is not PhotogrammetryJobCpuLimiter balancedLimiter ||
-                     balancedLimiter.FailedDescendantAssignments > 0))
+                bool rootExitedSuccessfully = false;
+                try { rootExitedSuccessfully = process.HasExited && process.ExitCode == 0; } catch { }
+                bool rootAssignedToJobObject = cpuJobLimiter is PhotogrammetryJobCpuLimiter;
+                if (cpuJobLimiter is PhotogrammetryJobCpuLimiter descendantLimiter &&
+                    descendantLimiter.FailedDescendantAssignments > 0)
                 {
-                    try { process.Kill(entireProcessTree: true); } catch { }
+                    string warning = $"Job Object root process is attached; {descendantLimiter.FailedDescendantAssignments} short-lived descendant assignment(s) were missed during the process snapshot. The root cap remains active and future descendants inherit it; continuing.";
+                    WriteLine("resource-policy-warning", warning);
+                    SessionBlackBoxLogger.Log("Фотограмметрия / CPU budget warning", warning,
+                        new Dictionary<string, string> {
+                            ["PID"] = process.Id.ToString(CultureInfo.InvariantCulture),
+                            ["Назначено_дочерних"] = descendantLimiter.AssignedDescendants.ToString(CultureInfo.InvariantCulture),
+                            ["Не_назначено_дочерних"] = descendantLimiter.FailedDescendantAssignments.ToString(CultureInfo.InvariantCulture),
+                            ["Корневой_процесс_в_Job_Object"] = "true"
+                        });
+                }
+                if (AppSettingsManager.Current.Hce600BalancedModeEnabled &&
+                    PhotogrammetryWatchdogPolicy.ShouldFailBalancedJobObject(rootAssignedToJobObject, rootExitedSuccessfully))
+                {
+                    try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
                     throw new InvalidOperationException(
-                        "Balanced mode requires a complete Windows Job Object CPU cap (60%). " +
-                        "The job could not be assigned to the full process tree; the operation was stopped rather than running without the agreed CPU limit. " +
+                        "Balanced mode requires the root Windows Job Object CPU cap (60%). " +
+                        "The root process could not be attached and did not already exit successfully; the operation was stopped. " +
                         cpuBudgetStatus);
                 }
                 SessionBlackBoxLogger.Log("Фотограмметрия / CPU budget", cpuBudgetStatus,
@@ -174,8 +192,8 @@ namespace ExpertNormCAD.Engines
                         ["PID"] = process.Id.ToString(CultureInfo.InvariantCulture),
                         ["Логических_CPU"] = Environment.ProcessorCount.ToString(CultureInfo.InvariantCulture),
                         ["Job_Object_Hard_Cap"] = cpuJobLimiter is PhotogrammetryJobCpuLimiter limiter
-                            ? (limiter.FailedDescendantAssignments == 0 ? "ACTIVE_COMPLETE_TREE" : "ACTIVE_PARTIAL_TREE")
-                            : "FALLBACK_AFFINITY_AND_THREADS",
+                            ? (limiter.FailedDescendantAssignments == 0 ? "ACTIVE_COMPLETE_TREE" : "ACTIVE_ROOT_WITH_TRANSIENT_DESCENDANT_WARNINGS")
+                            : rootExitedSuccessfully ? "ROOT_EXITED_SUCCESSFULLY" : "FALLBACK_AFFINITY_AND_THREADS",
                         ["Job_Object_Assigned_Descendants"] = cpuJobLimiter is PhotogrammetryJobCpuLimiter assignedLimiter
                             ? assignedLimiter.AssignedDescendants.ToString(CultureInfo.InvariantCulture) : "0",
                         ["Job_Object_Failed_Descendants"] = cpuJobLimiter is PhotogrammetryJobCpuLimiter failedLimiter

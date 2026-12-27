@@ -87,6 +87,15 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
             categoryColumn.ItemsSource = Enum.GetValues<TrafficVehicleCategory>()
                 .Select(c => new TrafficCategoryOption(c.ToString(), TrafficReportingRules.GetCategoryDisplayName(c)))
                 .ToArray();
+        var axleColumn = GridTrafficCrossings.Columns.OfType<DataGridComboBoxColumn>()
+            .FirstOrDefault(c => string.Equals(c.Header?.ToString(), "Осность", StringComparison.Ordinal));
+        if (axleColumn != null)
+            axleColumn.ItemsSource = new[]
+            {
+                new TrafficAxleOption(2, "2"), new TrafficAxleOption(3, "3"),
+                new TrafficAxleOption(4, "4"), new TrafficAxleOption(5, "5"),
+                new TrafficAxleOption(6, "6+")
+            };
         string db = TrafficObjectDataRootResolver.InitializeTrafficDatabase(objectId);
         _databasePath = db;
         _vehicleMemory = TrafficVehicleMemoryStore.LoadExamples(db, objectId);
@@ -189,7 +198,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         VerifySha256(path);
         var contract = new TrafficYoloXModelContract(640, 640, "images", "output",
             CocoClasses, DecodeInInference: false, Strides: new[] { 8, 16, 32 },
-            ConfidenceThreshold: 0.25, NmsThreshold: 0.45, ClassAgnosticNms: false);
+            ConfidenceThreshold: 0.15, NmsThreshold: 0.65, ClassAgnosticNms: false);
         var manifest = new TrafficYoloXModelManifest(
             "YOLOX-S", ModelVersion, ModelSha256,
             "COCO 2017; dataset/source image terms apply; model artifact separately licensed by OpenCV Zoo",
@@ -648,7 +657,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         {
             _databasePath = TrafficObjectDataRootResolver.InitializeTrafficDatabase(_objectId);
             _vehicleMemory = TrafficVehicleMemoryStore.LoadExamples(_databasePath, _objectId);
-            var tracker = new TrafficByteTrack();
+            var tracker = new TrafficByteTrack(lowThreshold: 0.15);
             var gateDetector = new TrafficGateCrossingDetector();
             var progress = new Progress<TrafficVideoStreamProgress>(p =>
                 TxtTrafficStatus.Text = $"Кадр {p.ProcessedFrames:N0}; t={TimeSpan.FromSeconds(p.CurrentTimestampSeconds):hh\\:mm\\:ss}; событий {_crossings.Count:N0}.");
@@ -700,7 +709,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                                 TrafficVehicleCategory.Bus)
                             {
                                 var wheels = TrafficWheelArchDetector.Detect(bgr, item.Box);
-                                suggestedAxleCount = wheels.EstimatedAxleCount > 0 ? wheels.EstimatedAxleCount : null;
+                                suggestedAxleCount = wheels.EstimatedAxleCount >= 2 ? Math.Clamp(wheels.EstimatedAxleCount, 2, 6) : null;
                                 detectorAxleReason = wheels.ReviewReason;
                                 bool overlapped = tracked.Any(other => other.TrackId != item.TrackId &&
                                     item.Box.IntersectionOverUnion(other.Box) > 0.08);
@@ -805,8 +814,8 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                 if (!Enum.TryParse<TrafficVehicleCategory>(row.Category, true, out var category) ||
                     !Enum.IsDefined(category))
                     throw new InvalidDataException($"Неизвестная категория «{row.Category}» у TrackId {row.TrackId}.");
-                if (row.AxleCount.HasValue && row.AxleCount.Value is < 2 or > 12)
-                    throw new InvalidDataException($"Число осей у TrackId {row.TrackId} должно быть от 2 до 12.");
+                if (row.AxleCount.HasValue && row.AxleCount.Value is < 2 or > 6)
+                    throw new InvalidDataException($"Число осей у TrackId {row.TrackId} должно быть от 2 до 6 (значение 6 означает 6+).");
                 row.Category = category.ToString();
                 reviews.Add(new TrafficManualReviewRecord(row.TrackId, category, row.AxleCount, row.ManualReviewed,
                     row.MemoryFingerprint, row.MemoryCropJpeg, row.AspectRatio, row.DetectorLabel, row.Confidence, row.ManualCorrected));
@@ -829,12 +838,17 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
 
     private void GridTrafficCrossings_CellEditEnding(object sender, DataGridCellEditEndingEventArgs e)
     {
-        if (e.Row.Item is not TrafficCrossingRow row) return;
-        Dispatcher.BeginInvoke(new Action(() =>
+        if (e.EditAction != DataGridEditAction.Commit || e.Row.Item is not TrafficCrossingRow row) return;
+        // CellEditEnding runs while WPF may still hold the row in EditItem. Defer all
+        // collection/view refresh work until the dispatcher has completed the commit.
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() =>
         {
+            if (!GridTrafficCrossings.CommitEdit(DataGridEditingUnit.Row, true)) return;
             if (Enum.TryParse<TrafficVehicleCategory>(row.Category, true, out var category) &&
                 category is TrafficVehicleCategory.PassengerCar or TrafficVehicleCategory.Motorcycle)
                 row.AxleCount = 2;
+            if (row.AxleCount.HasValue)
+                row.AxleCount = Math.Clamp(row.AxleCount.Value, 2, 6);
             row.ManualReviewed = true;
             row.ManualCorrected = true;
             foreach (var sameTrack in _crossings.Where(x => x.TrackId == row.TrackId))
@@ -885,7 +899,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         if (string.IsNullOrWhiteSpace(_databasePath) || row.MemoryFingerprint is not { Length: 8 } ||
             row.MemoryCropJpeg is not { Length: > 0 } || !row.AxleCount.HasValue ||
             !Enum.TryParse<TrafficVehicleCategory>(row.Category, true, out var category) ||
-            row.AxleCount.Value is < 2 or > 12) return;
+            row.AxleCount.Value is < 2 or > 6) return;
         try
         {
             TrafficVehicleMemoryStore.SaveExample(_databasePath, _objectId, _analysisId ?? "LIVE_REVIEW",
@@ -1369,6 +1383,8 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         public double Confidence { get; }
         public string ConfidenceDisplay => Confidence.ToString("P1", CultureInfo.CurrentCulture);
     }
+
+    private sealed record TrafficAxleOption(int Value, string Display);
 
     private sealed record TrafficIntervalRow(string GateId, string Interval, string Direction, string CategoryDisplay, string AxleDisplay, int Count,
         double VehiclesPerHour, double EquivalentPerHour, double AverageDailyVehicles,

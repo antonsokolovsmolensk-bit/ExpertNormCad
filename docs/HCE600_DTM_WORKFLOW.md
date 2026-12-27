@@ -1580,3 +1580,16 @@ Resume inspection recognizes `sparse_aligned_full` and `sparse_openmvs_filtered`
 - Неизменяемая sparse_aligned_full и RTK CSV/JSON сохраняются. Допуск ≤0,5 м; 0,5–1,0 м — предупреждение без исключения; >1,0 м — кандидат; кадры без RTK сохраняются. В OpenMVS передаётся только валидированная sparse_openmvs_filtered.
 - Удаление временной pooled database.db и sidecars разрешено только после проверки собственного scene_dense_georef.ply и QA manifest. Общая _IMAGE_TASK_GRAPH/database.db не удаляется.
 - Проверка списка блоков при запуске автообработки и по кнопке остаётся read-only. Traffic включён в тот же контрольный prerelease и проверяется тем же Windows CI.
+
+## Pooled run retention and safe cleanup — 27.12.2026
+
+At the start of a new pooled Global Graph run, retention keeps the new active HCE600_Stitch_Pooled_GLOBAL_* directory and one previous backup. The explicitly protected Block 1 directory HCE600_Stitch_Pooled_GLOBAL_20261227_070123_044 takes precedence as that backup and is never eligible for deletion. If it is absent, the newest existing pooled-global sibling is retained. Only direct sibling directories matching the exact pooled-global prefix are candidates; source photos, base archives, the shared _IMAGE_TASK_GRAPH database, and unrelated output folders are excluded. Deletion failures are logged as warnings and do not interrupt processing.
+
+A block-local database.db and its -wal / -shm sidecars remain eligible for cleanup only after the block's own canonical scene_dense_georef.ply and QA catalog inspection succeed. The shared Global Graph database at _IMAGE_TASK_GRAPH/database.db is never deleted.
+
+## Traffic / ПОС-АД robustness updates — 27.12.2026
+
+- Defer crossing-grid view refresh to DispatcherPriority.Background after the WPF cell/row edit commits.
+- Manual axle selector: 2, 3, 4, 5, 6+ (6 is the stored bucket for 6 or more); manual edits propagate across the same Track ID, persist in the review store, and rebuild the lower interval/ПОС-АД summary.
+- Automatic axle values are integer-only and limited to 2–6. Values outside this range are not accepted as a valid estimate and remain subject to review.
+- YOLOX confidence floor and ByteTrack low-score threshold are 0.15. Cross-class car/truck NMS uses IoU 0.65 so detections with smaller partial overlaps are retained.

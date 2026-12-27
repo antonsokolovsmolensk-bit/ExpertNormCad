@@ -109,7 +109,8 @@
                     <DataGridComboBoxColumn Header="Категория ТС" DisplayMemberPath="Display" SelectedValuePath="Value"
                         SelectedValueBinding="{Binding Category, UpdateSourceTrigger=PropertyChanged}" Width="1.25*"/>
                     <DataGridTextColumn Header="Оценка осей" Binding="{Binding AxleSuggestionDisplay}" IsReadOnly="True" Width="155"/>
-                    <DataGridTextColumn Header="Осность" Binding="{Binding AxleCount, UpdateSourceTrigger=PropertyChanged}" Width="85"/>
+                    <DataGridComboBoxColumn Header="Осность" DisplayMemberPath="Display" SelectedValuePath="Value"
+                        SelectedValueBinding="{Binding AxleCount, UpdateSourceTrigger=PropertyChanged}" Width="85"/>
                     <DataGridTextColumn Header="Уверенность осей" Binding="{Binding AxleConfidenceDisplay}" IsReadOnly="True" Width="105"/>
                     <DataGridCheckBoxColumn Header="Проверено" Binding="{Binding ManualReviewed, UpdateSourceTrigger=PropertyChanged}" Width="75"/>
                     <DataGridTextColumn Header="Статус / причина" Binding="{Binding ReviewStatusDisplay}" IsReadOnly="True" Width="190"/>

@@ -81,10 +81,20 @@ internal sealed class PhotogrammetryJobCpuLimiter : IDisposable
                 try
                 {
                     using Process child = Process.GetProcessById(processId);
+                    if (child.HasExited)
+                        continue;
                     if (AssignProcessToJobObject(job, child.Handle))
                         assignedDescendants++;
-                    else
+                    else if (!child.HasExited)
                         failedDescendants++;
+                }
+                catch (ArgumentException)
+                {
+                    // The process ID disappeared between the process-tree snapshot and attachment.
+                }
+                catch (InvalidOperationException)
+                {
+                    // Process exited while its state/handle was being inspected.
                 }
                 catch
                 {
