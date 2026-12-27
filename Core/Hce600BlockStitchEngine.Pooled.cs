@@ -1354,7 +1354,7 @@ public static partial class Hce600BlockStitchEngine
                     string excludedNames = Path.Combine(workspace, "HCE600_RTK_EXCLUDE_IMAGE_NAMES.txt");
                     Hce600PooledSparseModelQa.WriteResidualReports(
                         residualReport, residualCsv, residualJson, excludedNames);
-                    report.Add($"  RTK residual QA: registered={residualReport.RegisteredCameras}; accept <=0.5 m={residualReport.Accepted}; warn/keep 0.5–1.0 m={residualReport.WarningKept}; >1.0 m candidates={residualReport.ExclusionCandidates}; no RTK kept={residualReport.WithoutRtk}. Reports: {residualCsv}; {residualJson}.");
+                    report.Add($"  RTK residual QA: registered={residualReport.RegisteredCameras}; PASS (plan≤0.05 m, height≤0.08 m)={residualReport.Accepted}; WARN kept (plan≤0.10 m, height≤0.10 m)={residualReport.WarningKept}; REJECT (>0.10 m on either axis)={residualReport.ExclusionCandidates}; no RTK kept for anchor review={residualReport.WithoutRtk}. Reports: {residualCsv}; {residualJson}.");
                     requiresFilteredDenseRebuild = residualReport.ExclusionCandidates > 0;
 
                     string filteredModel = Path.Combine(workspace, "sparse_openmvs_filtered");
