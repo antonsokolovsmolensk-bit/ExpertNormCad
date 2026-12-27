@@ -1420,11 +1420,12 @@ CREATE TABLE descriptors(image_id INTEGER PRIMARY KEY, rows INTEGER NOT NULL);";
 
     private static void TestPooledRtkResidualClassificationAndSparseIntegrity(string root)
     {
-        Require(Hce600PooledSparseModelQa.ClassifyResidual(0.5) == "ACCEPT" &&
-            Hce600PooledSparseModelQa.ClassifyResidual(0.500001) == "WARN_KEEP" &&
-            Hce600PooledSparseModelQa.ClassifyResidual(1.0) == "WARN_KEEP" &&
-            Hce600PooledSparseModelQa.ClassifyResidual(1.000001) == "EXCLUDE_CANDIDATE",
-            "RTK residual thresholds must accept <=0.5 m, warn/keep 0.5-1.0 m, and only mark >1.0 m as an exclusion candidate.");
+        Require(Hce600PooledSparseModelQa.ClassifyResidual(0.05, 0.08) == "PASS" &&
+            Hce600PooledSparseModelQa.ClassifyResidual(0.075, 0.09) == "WARN_KEEP" &&
+            Hce600PooledSparseModelQa.ClassifyResidual(0.10, 0.10) == "WARN_KEEP" &&
+            Hce600PooledSparseModelQa.ClassifyResidual(0.100001, 0.02) == "REJECT" &&
+            Hce600PooledSparseModelQa.ClassifyResidual(0.02, 0.100001) == "REJECT",
+            "RTK policy must PASS at 5/8 cm, WARN and keep through 10/10 cm, and REJECT above 10 cm on either axis.");
 
         string sourceImage = Path.Combine(root, "pooled-rtk-residual-frame.jpg");
         File.WriteAllBytes(sourceImage, new byte[] { 1, 2, 3 });
@@ -1444,7 +1445,7 @@ CREATE TABLE descriptors(image_id INTEGER PRIMARY KEY, rows INTEGER NOT NULL);";
             new[] { new Hce600ColmapCameraCenter(colmapName, 12, 20, 30) },
             frameNamespace, outlierControl);
         Require(outlier.ExclusionCandidates == 1 &&
-            outlier.Rows.Single().Status == "EXCLUDE_CANDIDATE",
+            outlier.Rows.Single().Status == "REJECT",
             "A camera with a 2 m RTK residual must be reported as an exclusion candidate.");
         var noRtk = Hce600PooledSparseModelQa.BuildResidualReport(
             new[] { new Hce600ColmapCameraCenter(colmapName, 12, 20, 30) },
@@ -1461,7 +1462,7 @@ CREATE TABLE descriptors(image_id INTEGER PRIMARY KEY, rows INTEGER NOT NULL);";
         Hce600PooledSparseModelQa.WriteResidualReports(outlier, csv, json, removeList);
         Require(File.Exists(csv) && File.Exists(json) &&
             File.ReadAllLines(removeList).SequenceEqual(new[] { colmapName }),
-            "RTK report writer must create CSV/JSON and list only >1.0 m cameras for image_deleter.");
+            "RTK report writer must create CSV/JSON and list only >0.10 m REJECT cameras for image_deleter.");
 
         string sourceModel = Path.Combine(root, "pooled-rtk-source-model");
         Directory.CreateDirectory(sourceModel);
