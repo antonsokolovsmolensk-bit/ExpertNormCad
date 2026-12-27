@@ -1563,7 +1563,7 @@ public static partial class Hce600BlockStitchEngine
                         continue;
                     }
                     Hce600BlockFileMutation.ExecuteWithAttributeResetRetry(
-                        () => Directory.Delete(candidate, recursive: true), candidate,
+                        () => Directory.Delete(candidate, recursive: true), new[] { candidate },
                         maxAttempts: 3, retryDelayMilliseconds: 200);
                     removed++;
                 }
