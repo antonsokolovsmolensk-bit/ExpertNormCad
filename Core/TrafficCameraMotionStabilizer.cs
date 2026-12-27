@@ -47,9 +47,8 @@ public sealed class TrafficCameraMotionStabilizer : IDisposable
             }
         }
 
-        Cv2.GoodFeaturesToTrack(gray, out Point2f[] currentFeatures,
-            maxCorners: 600, qualityLevel: 0.01, minDistance: 8,
-            mask: mask, blockSize: 3, useHarrisDetector: false, k: 0.04);
+        Point2f[] currentFeatures = Cv2.GoodFeaturesToTrack(gray, 600, 0.01, 8,
+            mask, 3, false, 0.04);
 
         if (_previousGray == null || _previousGray.Size() != gray.Size() || _previousFeatures.Length < 12)
         {
@@ -58,11 +57,17 @@ public sealed class TrafficCameraMotionStabilizer : IDisposable
                 currentFeatures.Length, 0, 0, 0, "INITIALIZED");
         }
 
-        Cv2.CalcOpticalFlowPyrLK(_previousGray, gray, _previousFeatures,
-            out Point2f[] nextPoints, out byte[] status, out float[] errors,
-            new Size(21, 21), 3,
+        using var previousPoints = Mat.FromArray(_previousFeatures);
+        using var nextPointsMat = new Mat();
+        using var statusMat = new Mat();
+        using var errorsMat = new Mat();
+        Cv2.CalcOpticalFlowPyrLK(_previousGray, gray, previousPoints,
+            nextPointsMat, statusMat, errorsMat, new Size(21, 21), 3,
             new TermCriteria(CriteriaTypes.Eps | CriteriaTypes.Count, 30, 0.01),
             OpticalFlowFlags.None, 0.0001);
+        Point2f[] nextPoints = nextPointsMat.ToArray<Point2f>();
+        byte[] status = statusMat.ToArray<byte>();
+        float[] errors = errorsMat.ToArray<float>();
 
         var from = new List<Point2f>(nextPoints.Length);
         var to = new List<Point2f>(nextPoints.Length);
