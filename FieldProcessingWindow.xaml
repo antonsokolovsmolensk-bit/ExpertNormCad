@@ -154,9 +154,11 @@
                                     FontWeight="Bold" Padding="12,7" BorderThickness="0" Margin="8,0,0,0"
                                     ToolTip="Построить фотоплан сверху из текстурированной PLY-модели или цветного геопривязанного облака PLY. Создаёт TIFF, TFW и TAB в исходных координатах E/N; очереди и результаты HCE600-блоков не изменяются."/>
                         </WrapPanel>
-                        <TextBlock x:Name="TxtPooledBlockDetails"
-                                   Text="После проверки выберите блок: здесь будут показаны параметры планировщика, workspace, выходные файлы и ошибки."
-                                   Foreground="#BFDBFE" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                        <TextBox x:Name="TxtPooledBlockDetails" IsReadOnly="True" AcceptsReturn="True"
+                                 Text="После проверки выберите блок: здесь будут показаны Primary/Context кадры, параметры планировщика, workspace, выходные файлы и ошибки."
+                                 Foreground="#BFDBFE" Background="#080C14" BorderBrush="#334155"
+                                 TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                                 MaxHeight="180" Margin="0,6,0,0"/>
                         <TextBlock x:Name="TxtResumeStatus" Text="Сначала выполните read-only проверку существующих _IMAGE_TASK_GRAPH артефактов."
                                    Foreground="#FDE68A" Margin="0,7,0,0" TextWrapping="Wrap"/>
                     </StackPanel>
