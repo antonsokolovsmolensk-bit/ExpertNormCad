@@ -2495,3 +2495,11 @@ Commits: production `e1b4109fcc1f088f9775eae85327d52ae58faca3`; regression `75ec
 - No edits to user field folders or block databases. No changes to main or stable v1.10.56.
 - Follow-up diagnosis if ordinary mapper also returns a tiny model: inspect block-local verified-pair connected components and the selected initial pair; do not blindly relax RTK standard deviations or change the 475-frame partition to 150–250 without evidence.
 - Keep the pooled-block list UI requirement active: display every planned block and Primary/Context counts, type/purpose and live state; selecting a block must show its frames, parameters, workspace, outputs/errors, and offer guarded selected-block Resume. The action must preserve existing database.db and must not rerun Global Graph.
+
+### Pooled Global Graph — проверка и продолжение отмеченных блоков (27.12.2026)
+- В окне HCE600 используется секция «ПРОВЕРКА И ПРОДОЛЖЕНИЕ ОБРАБОТКИ ОТМЕЧЕННЫХ БЛОКОВ»: read-only проверка манифеста и артефактов, список всех pooled-блоков, отметка отдельных блоков/выбор всех, продолжение только отмеченных через RunPooledAsync(resumeOnly:true, selectedPooledBlockKeys).
+- В списке выводятся BlockKey, тип (основной/связующий context-only), количества Primary и Context, параметры яруса/сектора/ячейки и состояние: «Ожидает», «В работе», «Готово», «Пропущен <6 кадров», «Ошибка».
+- Для выбранного блока показываются fingerprint-состояние, путь workspace, наличие database.db/sparse/undistorted/scene.mvs/dense.ply/georeference QA и сохранённая ошибка.
+- Инспекция разрешает актуальный workspace через ResolvePooledBlockWorkspacePath, включая версионированные каталоги _RUN_...; не подменяет новый запуск старой папкой и не открывает артефакты на запись.
+- Добавлена регрессия для Primary/Context, статусов, данных выходов и обнаружения последнего _RUN_ workspace. Windows CI обязателен до контрольной публикации.
+- Безопасность Resume: используется сохранённый Global Graph и manifest; selected keys ограничивают обработку; уже существующие SIFT/database и matching повторно не строятся, Global Graph не пересобирается.
