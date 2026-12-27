@@ -140,16 +140,11 @@ public sealed class Hce600PooledFrameNamespace
         bool writeGeoreferencedPly = true)
     {
         ArgumentNullException.ThrowIfNull(localControls);
-        int validControls = localControls.Values.Count(control =>
-            control.Easting is double east && control.Northing is double north &&
-            control.Elevation is double height && double.IsFinite(east) &&
-            double.IsFinite(north) && double.IsFinite(height));
-        if (validControls < 6)
-            throw new InvalidDataException($"Pooled block has only {validControls} valid RTK E/N/H controls; at least six are required. Cameras without RTK remain in the sparse model and are not auto-excluded.");
-
+        // Missing/invalid RTK rows are intentionally omitted from the sidecar, not treated
+        // as camera-exclusion candidates. The georeference solver returns a normal QA failure
+        // when fewer than six usable controls remain; callers can report that without throwing
+        // before camera-name matching diagnostics are written.
         int sidecarRows = WriteLocalNeSidecar(stagingImageRoot, localControls);
-        if (sidecarRows < 6)
-            throw new InvalidDataException($"Pooled staging posFile_NE.txt contains only {sidecarRows} valid RTK rows; at least six are required. Cameras without RTK remain eligible for dense reconstruction.");
 
         IReadOnlyList<string> stagedImages = GetStagedImagePaths(stagingImageRoot);
         if (stagedImages.Count != _byFrameKey.Count || stagedImages.Any(path => !File.Exists(path)))

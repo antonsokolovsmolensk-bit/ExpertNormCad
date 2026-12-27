@@ -16,6 +16,7 @@ public static class Hce600GlobalGraphRegression
         TestSqliteBackupWithUnicodePathAndMissingDestinationDirectory(root);
         TestCompletedPooledBlockDatabaseCleanup(root);
         TestPooledRtkResidualClassificationAndSparseIntegrity(root);
+        TestPooledSparseConnectivityGate(root);
         TestPooledResumePreflightPopulatesBlockListReadOnly(root);
         Require(Hce600LaptopComputePolicy.ClampColmapThreads(8) == 6 &&
             Hce600LaptopComputePolicy.ClampColmapThreads(12) == 6,
@@ -1541,6 +1542,45 @@ CREATE TABLE descriptors(image_id INTEGER PRIMARY KEY, rows INTEGER NOT NULL);";
             "Pooled preflight must repopulate the block list with the saved stable key, Primary/Context counts and RUNNING status.");
         Require(manifestBefore.SequenceEqual(File.ReadAllBytes(manifestPath)),
             "Pooled preflight list inspection must be read-only and must not rewrite the saved manifest.");
+    }
+
+    private static void TestPooledSparseConnectivityGate(string root)
+    {
+        string folder = Path.Combine(root, "pooled-sparse-connectivity-regression");
+        Directory.CreateDirectory(folder);
+        string images = Path.Combine(folder, "images.txt");
+        string points = Path.Combine(folder, "points3D.txt");
+        string filteredImages = Path.Combine(folder, "filtered-images.txt");
+        string filteredPoints = Path.Combine(folder, "filtered-points3D.txt");
+        var imageLines = new List<string>();
+        for (int i = 1; i <= 6; i++)
+        {
+            imageLines.Add($"{i} 1 0 0 0 {-i} 0 0 1 image{i}.jpg");
+            imageLines.Add(string.Empty);
+        }
+        File.WriteAllLines(images, imageLines);
+        File.WriteAllLines(points, Enumerable.Range(1, 6).Select(i =>
+        {
+            int a = i == 6 ? 1 : i <= 3 ? i : i;
+            int b = i == 6 ? 6 : i <= 3 ? i + 1 : i == 4 ? 5 : 6;
+            return $"{i} 0 0 0 255 255 255 0 {a} 0 {b} 0";
+        }));
+        File.Copy(images, filteredImages, overwrite: true);
+        File.WriteAllLines(filteredPoints, new[]
+        {
+            "1 0 0 0 255 255 255 0 1 0 2 0",
+            "2 0 0 0 255 255 255 0 2 0 3 0",
+            "3 0 0 0 255 255 255 0 1 0 3 0",
+            "4 0 0 0 255 255 255 0 4 0 5 0",
+            "5 0 0 0 255 255 255 0 5 0 6 0",
+            "6 0 0 0 255 255 255 0 4 0 6 0"
+        });
+        var result = Hce600PooledSparseModelQa.EvaluateFilteredModel(
+            images, points, filteredImages, filteredPoints);
+        Require(!result.IsValid && result.FilteredCameraCount == 6 &&
+            result.LargestComponentShare == 0.5 &&
+            result.Failures.Any(x => x.Contains("connectivity failed", StringComparison.Ordinal)),
+            "A filtered sparse model split into two disconnected camera components must be rejected before OpenMVS.");
     }
 
     private static void Require(bool condition, string message)
