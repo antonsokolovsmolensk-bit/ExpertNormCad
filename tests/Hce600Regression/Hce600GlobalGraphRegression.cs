@@ -16,6 +16,7 @@ public static class Hce600GlobalGraphRegression
         TestSqliteBackupWithUnicodePathAndMissingDestinationDirectory(root);
         TestCompletedPooledBlockDatabaseCleanup(root);
         TestPooledRtkResidualClassificationAndSparseIntegrity(root);
+        TestPooledResumePreflightPopulatesBlockListReadOnly(root);
         Require(Hce600LaptopComputePolicy.ClampColmapThreads(8) == 6 &&
             Hce600LaptopComputePolicy.ClampColmapThreads(12) == 6,
             "Laptop Safe must cap COLMAP worker threads at six even when callers request more.");
@@ -1494,6 +1495,38 @@ CREATE TABLE descriptors(image_id INTEGER PRIMARY KEY, rows INTEGER NOT NULL);";
         Require(!broken.IsValid && broken.FilteredCameraCount == 5 &&
             broken.Failures.Any(x => x.Contains("registered cameras", StringComparison.Ordinal)),
             "A filtered sparse model below the minimum camera count must be rejected before OpenMVS.");
+    }
+
+    private static void TestPooledResumePreflightPopulatesBlockListReadOnly(string root)
+    {
+        string outputRoot = Path.Combine(root, "pooled-preflight-list-regression");
+        string blockKey = "task-A|height-0|yaw-0|cell-0-0";
+        var block = new Hce600PooledBlockPlanner.Block(
+            blockKey, "local-context", 0, 0, 0, 0,
+            new[] { "task-A/frame-001.jpg", "task-A/frame-002.jpg" },
+            new[] { "task-A/frame-003.jpg" }, false);
+        var plan = new Hce600PooledBlockPlanner.Plan(
+            new[] { block },
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["task-A/frame-001.jpg"] = blockKey,
+                ["task-A/frame-002.jpg"] = blockKey
+            },
+            Array.Empty<string>());
+        Hce600PooledManifestStore.SaveNew(outputRoot, plan);
+        Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockKey, "RUNNING", "fixture running");
+        string manifestPath = Hce600PooledManifestStore.GetPath(outputRoot);
+        byte[] manifestBefore = File.ReadAllBytes(manifestPath);
+
+        var inspection = Hce600PooledResumeInspection.Inspect(outputRoot);
+        Require(inspection.Queue.Blocks.Count == 1 &&
+            inspection.Queue.Blocks[0].Key == blockKey &&
+            inspection.Queue.Blocks[0].PrimaryFrameCount == 2 &&
+            inspection.Queue.Blocks[0].ContextFrameCount == 1 &&
+            inspection.Queue.Blocks[0].DisplayStatus == "[В работе]",
+            "Pooled preflight must repopulate the block list with the saved stable key, Primary/Context counts and RUNNING status.");
+        Require(manifestBefore.SequenceEqual(File.ReadAllBytes(manifestPath)),
+            "Pooled preflight list inspection must be read-only and must not rewrite the saved manifest.");
     }
 
     private static void Require(bool condition, string message)
