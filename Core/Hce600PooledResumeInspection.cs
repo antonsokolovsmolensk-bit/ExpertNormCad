@@ -78,9 +78,9 @@ public static class Hce600PooledResumeInspection
                 : needsReview ? "[ОШИБКА]"
                 : georef.IsReady || string.Equals(savedStatus, "COMPLETED", StringComparison.OrdinalIgnoreCase) ? "[ГОТОВО]"
                 : "[ОЖИДАЕТ]";
-            string outputs = $"database.db={(hasDatabase ? "есть" : "нет")}; sparse={(hasSparse || hasSparseText ? "есть" : "нет")}; " +
-                $"undistorted={(hasColmapDense ? "есть" : "нет")}; scene.mvs={(hasScene ? "есть" : "нет")}; " +
-                $"dense.ply={(hasDense ? "есть" : "нет")}; georef QA={(georef.IsReady ? "PASS" : "нет")}";
+            string outputs = $"database.db={(hasDatabase ? database : "нет")}; sparse={(hasSparse ? sparse : hasSparseText ? sparseTxt : "нет")}; " +
+                $"undistorted={(hasColmapDense ? denseImages : "нет")}; scene.mvs={(hasScene ? scene : "нет")}; " +
+                $"dense.ply={(hasDense ? densePly : "нет")}; georef QA={(georef.IsReady ? "PASS" : "нет")}";
             string planner = $"Ярус H={block.HeightLayer}; yaw sector={block.YawSector}; cell E/N={block.CellE}/{block.CellN}; " +
                 $"CoordinateContext={block.CoordinateContext}; bridge/context-only={(block.IsBridge ? "да" : "нет")}.";
             string status = label + " " + detail + outputs + (georef.IsReady ? $" Вершин: {georef.VertexCount:N0}." : " " + georef.Reason);
@@ -98,6 +98,8 @@ public static class Hce600PooledResumeInspection
                 WorkspacePath = workspace,
                 OutputSummary = outputs,
                 PlannerParameters = planner,
+                PrimaryFrameKeys = string.Join(Environment.NewLine, block.Primary),
+                ContextFrameKeys = string.Join(Environment.NewLine, block.Context),
                 ImagePaths = block.Primary.Concat(block.Context).ToList(),
                 ResumeGuardLabel = label,
                 ResumeGuardReason = status + Environment.NewLine + planner + Environment.NewLine +
