@@ -1603,9 +1603,11 @@ namespace ExpertNormCAD
                 if (pooledMode && resumePooled)
                 {
                     TxtHce600Progress.Text = "Pooled: чтение manifest и состояний POOLED_BLOCKS…";
+                    IProgress<string> pooledInspectionProgress =
+                        new Progress<string>(message => TxtScanStatus.Text = message);
                     var pooledPreflight = await Task.Run(() =>
                         Hce600PooledResumeInspection.Inspect(output,
-                            message => TxtScanStatus.Text = message), CancellationToken.None);
+                            message => pooledInspectionProgress.Report(message)), CancellationToken.None);
                     _resumeInspection = null;
                     _resumeIsPooled = true;
                     _resumeQueue = pooledPreflight.Queue;
