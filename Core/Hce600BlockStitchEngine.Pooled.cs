@@ -1272,6 +1272,7 @@ public static partial class Hce600BlockStitchEngine
                 if (groundRelativeMapper)
                 {
                     string fullTxt = Path.Combine(workspace, "sparse_aligned_full_txt");
+                    Directory.CreateDirectory(fullTxt);
                     await Run(colmap, new[]
                     {
                         "model_converter", "--input_path", selectedModel,
@@ -1308,6 +1309,7 @@ public static partial class Hce600BlockStitchEngine
                         throw new InvalidDataException("COLMAP image_deleter не создал полную производную sparse_openmvs_filtered модель.");
 
                     string filteredTxt = Path.Combine(workspace, "sparse_openmvs_filtered_txt");
+                    Directory.CreateDirectory(filteredTxt);
                     await Run(colmap, new[]
                     {
                         "model_converter", "--input_path", filteredModel,
@@ -1334,6 +1336,7 @@ public static partial class Hce600BlockStitchEngine
                     selectedModel = filteredModel;
                 }
 
+                Directory.CreateDirectory(txt);
                 await Run(colmap, new[]
                 {
                     "model_converter", "--input_path", selectedModel,
