@@ -2281,25 +2281,34 @@ static void TestHce600SelectedBlockRunnerArguments()
     var pooledMapper = Hce600BlockStitchEngine.BuildPooledPosePriorMappingArguments(
         "database.db", "images", "sparse", 4);
     string PooledArg(string name) => pooledMapper[Array.IndexOf(pooledMapper.ToArray(), name) + 1];
-    var pooledFallback = Hce600BlockStitchEngine.BuildPooledPosePriorMappingArguments(
-        "database.db", "images", "sparse", 4, usePosePriors: false);
-    Require(pooledFallback[0] == "mapper" &&
-        !pooledFallback.Contains("--overwrite_priors_covariance"),
-        "Pooled ordinary mapper is available only as an explicit pose_prior_mapper error fallback.");
-        Require(pooledMapper[0] == "pose_prior_mapper" &&
+    Require(pooledMapper[0] == "mapper" &&
         PooledArg("--Mapper.init_min_num_inliers") == "30" &&
         PooledArg("--Mapper.abs_pose_min_num_inliers") == "12" &&
         PooledArg("--Mapper.abs_pose_min_inlier_ratio") == "0.15" &&
         PooledArg("--Mapper.multiple_models") == "0" &&
-        PooledArg("--Mapper.init_min_tri_angle") == "1.5" &&
+        PooledArg("--Mapper.ba_refine_focal_length") == "0" &&
+        PooledArg("--Mapper.ba_refine_extra_params") == "0" &&
+        PooledArg("--Mapper.init_min_tri_angle") == "4.0" &&
         PooledArg("--Mapper.tri_min_angle") == "1.5" &&
-        PooledArg("--Mapper.abs_pose_max_error") == "16.0" &&
-        !pooledMapper.Contains("--Mapper.filter_max_reproj_error") &&
-        PooledArg("--overwrite_priors_covariance") == "1" &&
-        PooledArg("--prior_position_std_x") == "0.15" &&
-        PooledArg("--prior_position_std_y") == "0.15" &&
-        PooledArg("--prior_position_std_z") == "0.25",
-        "Pooled GroundHce600 mapper must use low-parallax triangulation, relaxed PnP, no UAV reprojection clamp, one model, and RTK-scale prior covariance.");
+        PooledArg("--Mapper.abs_pose_max_error") == "24.0" &&
+        !pooledMapper.Contains("--overwrite_priors_covariance") &&
+        !pooledMapper.Contains("--prior_position_std_x"),
+        "Pooled GroundHce600 must use a free-frame ordinary mapper, fixed calibrated focal/distortion, 4-degree initialization parallax and relaxed 24 px PnP.");
+    var pooledFallback = Hce600BlockStitchEngine.BuildPooledPosePriorMappingArguments(
+        "database.db", "images", "sparse", 4, usePosePriors: false);
+    Require(pooledFallback.SequenceEqual(pooledMapper),
+        "GroundHce600 must not switch back to a pose-prior path for mapper fallback.");
+    var pooledAligner = Hce600BlockStitchEngine.BuildPooledModelAlignerArguments(
+        "sparse", "aligned", "references.txt", "sim3.txt");
+    string AlignerArg(string name) => pooledAligner[Array.IndexOf(pooledAligner.ToArray(), name) + 1];
+    Require(pooledAligner[0] == "model_aligner" &&
+        AlignerArg("--ref_is_gps") == "0" &&
+        AlignerArg("--alignment_type") == "custom" &&
+        AlignerArg("--alignment_max_error") == "1.0" &&
+        AlignerArg("--min_common_images") == "6" &&
+        AlignerArg("--estimate_scale") == "1" &&
+        AlignerArg("--transform_path") == "sim3.txt",
+        "Pooled model_aligner must RANSAC-align Cartesian local E/N/H camera centers and estimate a full Sim3.");
     var uavPooledMapper = Hce600BlockStitchEngine.BuildPooledPosePriorMappingArguments(
         "database.db", "images", "sparse", 4, captureProfile: Hce600CaptureProfile.UavDrone);
     string UavPooledArg(string name) => uavPooledMapper[Array.IndexOf(uavPooledMapper.ToArray(), name) + 1];
