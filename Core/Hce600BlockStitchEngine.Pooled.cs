@@ -921,6 +921,11 @@ public static partial class Hce600BlockStitchEngine
                     throw new InvalidOperationException("OpenCL image preprocessing cannot be combined with reusing Global Graph SIFT descriptors and verified geometry. Disable preprocessing to preserve feature-index identity.");
 
                 string? model = null;
+                int minimumRegisteredImages = Hce600BlockStitchEngine.MinimumPooledRegisteredImages(keys.Length);
+                bool groundRelativeMapper = captureProfile == Hce600CaptureProfile.GroundHce600;
+                string mapperCommand = reuseSavedSparseMapper ? "mapper_resume" : string.Empty;
+                var matcherStopwatch = new Stopwatch();
+                var mapperStopwatch = new Stopwatch();
                 if (reuseSavedSparseMapper)
                 {
                     model = savedMapperModel;
@@ -967,7 +972,7 @@ public static partial class Hce600BlockStitchEngine
                     // Dense all-to-all within Primary + Context. Existing verified pairs from
                     // the Global Graph snapshot are retained; only missing geometry pairs are
                     // sent to COLMAP, which reuses the already stored SIFT descriptors.
-                    var matcherStopwatch = Stopwatch.StartNew();
+                    matcherStopwatch = Stopwatch.StartNew();
                     string pooledMatchList = Path.Combine(workspace, "pooled_exhaustive_missing_pairs.txt");
                     var pooledPairList = Hce600GlobalGraphPreflight.WriteMissingBlockPairsList(
                         database, pooledMatchList, token);
@@ -1025,12 +1030,12 @@ public static partial class Hce600BlockStitchEngine
                                 () => Directory.Delete(mapperOutput, recursive: true), mapperOutput);
                         Directory.CreateDirectory(mapperOutput);
                     }
-                    bool groundRelativeMapper = captureProfile == Hce600CaptureProfile.GroundHce600;
+                    // groundRelativeMapper is shared with the Resume path below.
                     var mapperArgs = BuildPooledPosePriorMappingArguments(database, imageDir, priorSparse, threads,
                         captureProfile: captureProfile);
-                    string mapperCommand = groundRelativeMapper ? "mapper" : "pose_prior_mapper";
+                    mapperCommand = groundRelativeMapper ? "mapper" : "pose_prior_mapper";
                     bool fallbackAttempted = groundRelativeMapper;
-                    var mapperStopwatch = Stopwatch.StartNew();
+                    mapperStopwatch = Stopwatch.StartNew();
                     try
                     {
                         progress?.Report(groundRelativeMapper
@@ -1064,7 +1069,7 @@ public static partial class Hce600BlockStitchEngine
                     string? priorModel = FindPooledSparseModel(priorSparse);
                     int priorRegisteredImages = priorModel is null ? 0 :
                         Hce600SelectedBlockRunner.CountRegisteredImagesInModel(priorModel);
-                    int minimumRegisteredImages = Hce600BlockStitchEngine.MinimumPooledRegisteredImages(keys.Length);
+                    minimumRegisteredImages = Hce600BlockStitchEngine.MinimumPooledRegisteredImages(keys.Length);
                     if (!groundRelativeMapper && !fallbackAttempted && Hce600BlockStitchEngine.ShouldRunPooledOrdinaryMapperFallback(
                         priorRegisteredImages, minimumRegisteredImages))
                     {
