@@ -76,7 +76,8 @@ public static class Hce600PooledResumeInspection
             string displayStatus = string.Equals(savedStatus, "RUNNING", StringComparison.OrdinalIgnoreCase) ? "[В работе]"
                 : totalFrames < 6 ? "[Пропущен <6 кадров]"
                 : needsReview ? "[Ошибка]"
-                : georef.IsReady || string.Equals(savedStatus, "COMPLETED", StringComparison.OrdinalIgnoreCase) ? "[Готово]"
+                : georef.IsReady || string.Equals(savedStatus, "COMPLETED", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(savedStatus, "OVERVIEW", StringComparison.OrdinalIgnoreCase) ? "[Готово]"
                 : "[Ожидает]";
             // Keep the execution guard disposition separate from the human-readable queue status.
             // NEEDS_REVIEW with an existing dense product must remain eligible for georeference recovery.
