@@ -155,7 +155,8 @@ public static class Hce600ColmapGeoreference
         {
             PlanToleranceMeters = accuracy.PlanToleranceMeters,
             HeightToleranceMeters = accuracy.HeightToleranceMeters,
-            BorderlineMultiplier = accuracy.BorderlineMultiplier
+            PlanRejectToleranceMeters = accuracy.PlanRejectToleranceMeters,
+            HeightRejectToleranceMeters = accuracy.HeightRejectToleranceMeters
         };
         try
         {
@@ -297,10 +298,11 @@ public static class Hce600ColmapGeoreference
                 Vec3 projected = TransformPoint(p.Center, centroid, axisU, axisV, normal, fit, heightFit);
                 double deltaEn = Residual(p, fit, centroid, axisU, axisV);
                 double deltaH = HeightResidual(p, heightFit, centroid, axisU, axisV);
-                bool within = deltaEn <= accuracy.PlanToleranceMeters && deltaH <= accuracy.HeightToleranceMeters;
-                bool borderline = !within &&
-                    deltaEn <= accuracy.PlanToleranceMeters * accuracy.BorderlineMultiplier &&
-                    deltaH <= accuracy.HeightToleranceMeters * accuracy.BorderlineMultiplier;
+                bool strictPass = deltaEn <= accuracy.PlanToleranceMeters &&
+                    deltaH <= accuracy.HeightToleranceMeters;
+                bool within = deltaEn <= accuracy.PlanRejectToleranceMeters &&
+                    deltaH <= accuracy.HeightRejectToleranceMeters;
+                bool borderline = within && !strictPass;
                 return new Hce600CameraAccuracy(p.ImagePath, projected.X, projected.Y, projected.Z,
                     deltaEn, deltaH, inlierNames.Contains(p.ImagePath), within, borderline);
             }).ToArray();
@@ -555,21 +557,23 @@ public static class Hce600ColmapGeoreference
         Hce600CameraAccuracyOptions accuracy)
     {
         var set = new HashSet<string>(inliers.Select(x => x.ImagePath), StringComparer.OrdinalIgnoreCase);
-        var csv = new StringBuilder("ImagePath,COLMAP_CameraX,COLMAP_CameraY,COLMAP_CameraZ,Easting_source,Northing_source,Elevation_H_source,Residual_EN_m,Residual_H_m,Projected_E,Projected_N,Projected_H,Used,Within_1_500,Borderline_10pct\r\n");
+        var csv = new StringBuilder("ImagePath,COLMAP_CameraX,COLMAP_CameraY,COLMAP_CameraZ,Easting_source,Northing_source,Elevation_H_source,Residual_EN_m,Residual_H_m,Projected_E,Projected_N,Projected_H,Used,Within_1_500,Borderline_10pct,RTK_Status,WorkingEligible\r\n");
         foreach (var p in all)
         {
             double residual = Residual(p, fit, origin, u, v);
             double heightResidual = HeightResidual(p, heightFit, origin, u, v);
             Vec3 projected = TransformPoint(p.Center, origin, u, v, normal, fit, heightFit);
             bool used = set.Contains(p.ImagePath);
-            bool within = residual <= accuracy.PlanToleranceMeters && heightResidual <= accuracy.HeightToleranceMeters;
-            bool borderline = !within &&
-                residual <= accuracy.PlanToleranceMeters * accuracy.BorderlineMultiplier &&
-                heightResidual <= accuracy.HeightToleranceMeters * accuracy.BorderlineMultiplier;
+            bool strictPass = residual <= accuracy.PlanToleranceMeters &&
+                heightResidual <= accuracy.HeightToleranceMeters;
+            bool within = residual <= accuracy.PlanRejectToleranceMeters &&
+                heightResidual <= accuracy.HeightRejectToleranceMeters;
+            bool borderline = within && !strictPass;
+            string status = !within ? "REJECT" : borderline ? "WARN" : "PASS";
             csv.AppendLine(string.Join(",", Q(p.ImagePath), N(p.Center.X), N(p.Center.Y), N(p.Center.Z),
                 N(p.East), N(p.North), N(p.Height), N(residual), N(heightResidual),
                 N(projected.X), N(projected.Y), N(projected.Z), used ? "1" : "0",
-                within ? "1" : "0", borderline ? "1" : "0"));
+                strictPass ? "1" : "0", borderline ? "1" : "0", status, within ? "1" : "0"));
         }
         File.WriteAllText(csvPath, csv.ToString(), new UTF8Encoding(true));
         var json = new
@@ -584,7 +588,14 @@ public static class Hce600ColmapGeoreference
             rmsResidualENUnits = rms,
             medianResidualENUnits = median,
             outputPly,
-            cameraAccuracy = new { accuracy.PlanToleranceMeters, accuracy.HeightToleranceMeters, accuracy.BorderlineMultiplier }
+            cameraAccuracy = new
+            {
+                planPassAtOrBelowMeters = accuracy.PlanToleranceMeters,
+                heightPassAtOrBelowMeters = accuracy.HeightToleranceMeters,
+                planRejectAboveMeters = accuracy.PlanRejectToleranceMeters,
+                heightRejectAboveMeters = accuracy.HeightRejectToleranceMeters,
+                warningRange = "PASS thresholds to REJECT thresholds; retained in WORKING and explicitly marked WARN"
+            }
         };
         File.WriteAllText(jsonPath, JsonSerializer.Serialize(json, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
     }
@@ -930,7 +941,9 @@ public sealed record Hce600CameraAccuracyOptions(
     double PlanToleranceMeters = 0.05,
     double HeightToleranceMeters = 0.08,
     double BorderlineMultiplier = 1.10,
-    double GuardRadiusMeters = 10.0)
+    double GuardRadiusMeters = 10.0,
+    double PlanRejectToleranceMeters = 0.10,
+    double HeightRejectToleranceMeters = 0.10)
 {
     public static Hce600CameraAccuracyOptions Default { get; } = new();
     public void Validate()
@@ -938,7 +951,9 @@ public sealed record Hce600CameraAccuracyOptions(
         if (!double.IsFinite(PlanToleranceMeters) || PlanToleranceMeters <= 0 ||
             !double.IsFinite(HeightToleranceMeters) || HeightToleranceMeters <= 0 ||
             !double.IsFinite(BorderlineMultiplier) || BorderlineMultiplier < 1 || BorderlineMultiplier > 2 ||
-            !double.IsFinite(GuardRadiusMeters) || GuardRadiusMeters < 0)
+            !double.IsFinite(GuardRadiusMeters) || GuardRadiusMeters < 0 ||
+            !double.IsFinite(PlanRejectToleranceMeters) || PlanRejectToleranceMeters <= PlanToleranceMeters ||
+            !double.IsFinite(HeightRejectToleranceMeters) || HeightRejectToleranceMeters <= HeightToleranceMeters)
             throw new ArgumentOutOfRangeException(nameof(PlanToleranceMeters),
                 "Допуски камер должны быть положительными; множитель пограничной зоны — от 1 до 2; защитный радиус — неотрицательный.");
     }
@@ -954,6 +969,8 @@ public sealed class Hce600GeoreferenceResult
     public IReadOnlyList<Hce600CameraAccuracy> CameraAccuracy { get; set; } = Array.Empty<Hce600CameraAccuracy>();
     public double PlanToleranceMeters { get; set; } = 0.05;
     public double HeightToleranceMeters { get; set; } = 0.08;
+    public double PlanRejectToleranceMeters { get; set; } = 0.10;
+    public double HeightRejectToleranceMeters { get; set; } = 0.10;
     public double BorderlineMultiplier { get; set; } = 1.10;
     public bool Success { get; set; }
     public string Message { get; set; } = string.Empty;
