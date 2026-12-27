@@ -90,12 +90,12 @@
                         <TextBlock Text="ПРОВЕРКА И ПРОДОЛЖЕНИЕ ОБРАБОТКИ ОТМЕЧЕННЫХ БЛОКОВ"
                                    Foreground="#F8FAFC" FontWeight="Bold" Margin="0,0,0,7"/>
                         <WrapPanel>
-                            <Button x:Name="BtnInspectResumeBlocks" Content="ПРОВЕРИТЬ ГОТОВЫЕ БЛОКИ"
+                            <Button x:Name="BtnInspectResumeBlocks" Content="ПРОВЕРИТЬ СОСТОЯНИЕ БЛОКОВ"
                                     Click="BtnInspectResumeBlocks_Click" Background="#1D4ED8" Foreground="White" IsEnabled="False"
                                     FontWeight="Bold" Padding="12,7" BorderThickness="0" ToolTip="Проверить готовые блоки и точность их координат, не изменяя исходные данные."/>
-                            <Button x:Name="BtnRunSelectedResumeBlocks" Content="ЗАПУСТИТЬ ОТМЕЧЕННЫЕ БЛОКИ"
+                            <Button x:Name="BtnRunSelectedResumeBlocks" Content="ПРОДОЛЖИТЬ ОБРАБОТКУ ОТМЕЧЕННЫХ"
                                     Click="BtnRunSelectedResumeBlocks_Click" Background="#166534" Foreground="White"
-                                    FontWeight="Bold" Padding="12,7" BorderThickness="0" Margin="8,0,0,0" IsEnabled="False" ToolTip="Последовательно обработать отмеченные блоки, пропуская те, которые уже успешно проверены."/>
+                                    FontWeight="Bold" Padding="12,7" BorderThickness="0" Margin="8,0,0,0" IsEnabled="False" ToolTip="Безопасно продолжить только отмеченные pooled-блоки через Resume; сохранить существующие database.db и результаты, не пересобирать Global Graph и не повторять matching."/>
                             <Button x:Name="BtnReplanPooledBlocks" Content="Пересобрать сетку блоков"
                                     Click="BtnReplanPooledBlocks_Click" Background="#7C2D12" Foreground="White"
                                     FontWeight="SemiBold" Padding="12,7" BorderThickness="0" Margin="8,0,0,0"
