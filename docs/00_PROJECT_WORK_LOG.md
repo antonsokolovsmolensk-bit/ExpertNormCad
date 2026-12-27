@@ -2630,3 +2630,8 @@ The pooled engine preserves all three categories as separate outputs. A failed R
 - HCE600 tests cover PASS at 5 cm plan / 8 cm height, WARN_KEEP through 10 cm on either axis, REJECT above 10 cm on either axis, the exact image-deleter reject list, missing-RTK retention, independent plan/height report columns, ANCHOR_CANDIDATE metadata, and OVERVIEW_ONLY spatial zoning.
 - The full aligned sparse model and source database remain read-only; rejected cameras are removed only from the derived OpenMVS model. The 10 m 3D ground corridor is a spatial coverage rule, separate from the centimetre geodetic residual limits.
 - A separate updater-visible control prerelease is requested by the following `[package]` commit; this checkpoint is not itself a published release.
+
+
+## 28.12.2026 — Canonical WORKING cloud filename
+
+The final georeferenced WORKING subset is now written per block as `WORKING/block_XXXX/scene_dense_georef.ply`, with a neighbouring JSON sidecar carrying the PASS/WARN/REJECT thresholds and camera counts. This avoids treating the unfiltered intermediate `scene_dense_georef.ply` source or OVERVIEW_ONLY points as the engineering product. The change is limited to the active feature branch; the next `[package]` commit requests a fresh exact-SHA Windows CI and control prerelease.
