@@ -699,12 +699,12 @@ public static partial class Hce600BlockStitchEngine
                 }
                 else
                 {
-                    Hce600PooledOverviewLayer.Save(resultsRoot, inspection.PointCloudPath, blockNumber,
+                    string overviewProduct = Hce600PooledOverviewLayer.Save(resultsRoot, inspection.PointCloudPath, blockNumber,
                         blockPlan.Key, "Не удалось получить индивидуальную оценку всех камер; сохранено только для обзора.",
                         "LOCAL_ENH_CAMERA_QA_UNAVAILABLE", inspection.InlierCameraControls,
                         inspection.HorizontalRms, inspection.VerticalRms);
                     Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key, "OVERVIEW",
-                        "Индивидуальная оценка камер недоступна; инженерный DTM не формировался.");
+                        "OVERVIEW_ONLY: Только для обзорности; инженерный DTM не формировался. Product=" + overviewProduct);
                     completed++;
                     report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: camera QA unavailable; preserved in OVERVIEW. {cameraQa.Message}");
                 }
@@ -903,12 +903,13 @@ public static partial class Hce600BlockStitchEngine
                     catch (Exception repairError)
                     {
                         try { if (File.Exists(repairPly)) File.Delete(repairPly); } catch { }
+                        string repairOverviewProduct = string.Empty;
                         if (File.Exists(existingDensePly))
-                            Hce600PooledOverviewLayer.Save(resultsRoot, existingDensePly, blockNumber, blockPlan.Key,
+                            repairOverviewProduct = Hce600PooledOverviewLayer.Save(resultsRoot, existingDensePly, blockNumber, blockPlan.Key,
                                 "Georeference-only repair failed; preserved dense cloud is unregistered/local COLMAP geometry.",
                                 "COLMAP_LOCAL_UNREGISTERED", 0, double.NaN, double.NaN);
                         Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key,
-                            "NEEDS_REVIEW", "Dense artifacts preserved in OVERVIEW; georeference-only repair failed: " + repairError.Message);
+                            "NEEDS_REVIEW", "OVERVIEW_ONLY: Только для обзорности; georeference-only repair failed. Product=" + repairOverviewProduct + ". " + repairError.Message);
                         failed++;
                         report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: NEEDS_REVIEW; existing dense artifacts preserved; georeference-only repair failed. {repairError.Message}");
                         QueueBlockDiagnostics("NEEDS_REVIEW", "Georeference-only repair failed: " + repairError.Message);
@@ -1254,10 +1255,7 @@ public static partial class Hce600BlockStitchEngine
                             throw new InvalidOperationException("OpenMVS не сформировал резервное локальное scene_dense.ply: " + localDense.Message);
                         localDensePlyPath = localDense.DensePlyPath;
                     }
-                    Hce600PooledOverviewLayer.Save(resultsRoot, localDensePlyPath, blockNumber, blockPlan.Key,
-                        "Плотное облако сохранено до геопривязки; координаты локальные COLMAP, не МСК-25.",
-                        "COLMAP_LOCAL_UNREGISTERED", 0, double.NaN, double.NaN);
-                    report.Add("  Local dense fallback: scene_dense.ply сохранён и зарегистрирован в обзорных продуктах до Sim3/RTK.");
+                    report.Add("  Local dense fallback: scene_dense.ply сохранён в block workspace до Sim3/RTK; слой продукта будет назначен только после завершения RTK QA.");
                     progress?.Report($"POOLED {blockNumber}: локальное scene_dense.ply сохранено до геопривязки.");
                 }
                 if (groundRelativeMapper)
