@@ -2621,3 +2621,12 @@ This section supersedes the earlier pooled RTK residual policy that used 0.5 m /
 3. **OVERVIEW_ONLY** — material that cannot be certified or has weak/disconnected internal geometry. Preserve it separately with the filename and metadata label «Только для обзорности»; never merge it into WORKING or engineering DTM.
 
 The pooled engine preserves all three categories as separate outputs. A failed RTK alignment/QA does not delete the local dense PLY; when sparse registration is accepted and mean reprojection error is below 1 px, the catch/recovery path stores it as ANCHOR_CANDIDATE, otherwise it is retained as OVERVIEW_ONLY. Regression coverage verifies centimetre boundaries, separate plan/height report columns, the exact image-deleter reject list, missing-RTK retention, and explicit metadata for all three layers. The full aligned sparse model and existing run/database folders remain untouched.
+
+
+## 28.12.2026 — Centimetre RTK policy and three HCE600 product layers: regression checkpoint
+
+- Implementation commit: `26802849010181666fa8d2e242990dba939f2a0a`.
+- Exact-commit Windows CI: `52151977919`; ExpertNormCAD build, OpenMVS CPU-only smoke, COLMAP 4.1.1 CPU-only smoke, raster preservation regression, HCE600 filter/georeference regression, and isolated Traffic identity/SQLite regression all passed.
+- HCE600 tests cover PASS at 5 cm plan / 8 cm height, WARN_KEEP through 10 cm on either axis, REJECT above 10 cm on either axis, the exact image-deleter reject list, missing-RTK retention, independent plan/height report columns, ANCHOR_CANDIDATE metadata, and OVERVIEW_ONLY spatial zoning.
+- The full aligned sparse model and source database remain read-only; rejected cameras are removed only from the derived OpenMVS model. The 10 m 3D ground corridor is a spatial coverage rule, separate from the centimetre geodetic residual limits.
+- A separate updater-visible control prerelease is requested by the following `[package]` commit; this checkpoint is not itself a published release.
