@@ -582,6 +582,7 @@ public static partial class Hce600BlockStitchEngine
                     warningCameraCount = primaryAccuracy.Count(c => c.Borderline),
                     rejectCameraCount = rejectedPrimaryAccuracy.Length,
                     rejectedCameraGuardRadiusMeters = cameraAccuracyOptions.GuardRadiusMeters,
+                    groundCorridorRadiusMeters = cameraAccuracyOptions.GroundCorridorRadiusMeters,
                     warningPolicy = "WARN cameras remain in WORKING and must be reviewed in rtk_camera_residuals.csv/.json",
                     guardRadiusMeters = cameraAccuracyOptions.GuardRadiusMeters,
                     groundCorridorRadiusMeters = cameraAccuracyOptions.GroundCorridorRadiusMeters,
