@@ -2102,6 +2102,20 @@ namespace ExpertNormCAD.Core
         public static bool IsPooledSparseModelUsable(int registeredImages, int inputImages) =>
             inputImages > 0 && registeredImages >= MinimumPooledRegisteredImages(inputImages);
 
+        public static bool ShouldRunPooledOrdinaryMapperFallback(int priorRegisteredImages, int minimumRegisteredImages)
+        {
+            if (priorRegisteredImages < 0) throw new ArgumentOutOfRangeException(nameof(priorRegisteredImages));
+            if (minimumRegisteredImages < 1) throw new ArgumentOutOfRangeException(nameof(minimumRegisteredImages));
+            return priorRegisteredImages < minimumRegisteredImages;
+        }
+
+        public static bool ShouldPreferPooledOrdinaryMapperFallback(int priorRegisteredImages, int fallbackRegisteredImages)
+        {
+            if (priorRegisteredImages < 0) throw new ArgumentOutOfRangeException(nameof(priorRegisteredImages));
+            if (fallbackRegisteredImages < 0) throw new ArgumentOutOfRangeException(nameof(fallbackRegisteredImages));
+            return fallbackRegisteredImages > priorRegisteredImages;
+        }
+
         public static IReadOnlyList<string> BuildPooledPosePriorMappingArguments(
             string databasePath, string imagePath, string outputPath, int threads, bool usePosePriors = true,
             Hce600CaptureProfile captureProfile = Hce600CaptureProfile.GroundHce600)
