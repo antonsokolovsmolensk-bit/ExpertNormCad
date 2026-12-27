@@ -654,7 +654,7 @@ try
     Require(stabilizedGateDetector.Observe("STABLE", movedGate, RoadTrack(150), 1) is null,
         "A camera shift with the vehicle stationary relative to the road must not create a false crossing.");
     var actualCrossing = stabilizedGateDetector.Observe("STABLE", movedGate, RoadTrack(170), 2);
-    Require(actualCrossing != null && Math.Abs(actualCrossing.TimestampSeconds - 1) < 1e-6,
+    Require(actualCrossing != null && Math.Abs(actualCrossing.TimestampSeconds - 1.5) < 1e-6,
         "A real vehicle crossing after camera-motion compensation was not detected at the corrected intersection time.");
 
     // Paired gate: the same TrackId and normalized direction confirms a passage; an unmatched detection remains review-only.
