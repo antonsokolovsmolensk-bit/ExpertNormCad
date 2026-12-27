@@ -39,6 +39,48 @@ public static class Hce600ColmapGeoreference
     public static IReadOnlyList<string> ReadRegisteredImageNames(string colmapImagesTxt) =>
         ReadColmapCameraPoses(colmapImagesTxt).Select(camera => camera.ImageName).ToArray();
 
+    /// <summary>Reads registered image names directly from COLMAP images.bin (COLMAP 3/4 format).</summary>
+    public static IReadOnlyList<string> ReadRegisteredImageNamesFromBinary(string colmapImagesBin)
+    {
+        using var stream = File.OpenRead(colmapImagesBin);
+        using var reader = new BinaryReader(stream, Encoding.UTF8, leaveOpen: false);
+        ulong imageCount = reader.ReadUInt64();
+        if (imageCount > 10_000_000)
+            throw new InvalidDataException($"COLMAP images.bin has an unreasonable image count: {imageCount}.");
+
+        var names = new List<string>(checked((int)imageCount));
+        for (ulong i = 0; i < imageCount; i++)
+        {
+            _ = reader.ReadInt32(); // image_id
+            for (int q = 0; q < 4; q++) _ = reader.ReadDouble(); // qvec
+            for (int t = 0; t < 3; t++) _ = reader.ReadDouble(); // tvec
+            _ = reader.ReadInt32(); // camera_id
+
+            using var nameBytes = new MemoryStream();
+            while (true)
+            {
+                int value = reader.ReadByte();
+                if (value == 0) break;
+                nameBytes.WriteByte((byte)value);
+                if (nameBytes.Length > 1024 * 1024)
+                    throw new InvalidDataException("COLMAP image name exceeds the 1 MiB safety limit.");
+            }
+            string name = Encoding.UTF8.GetString(nameBytes.ToArray());
+            if (string.IsNullOrWhiteSpace(name))
+                throw new InvalidDataException("COLMAP images.bin contains an empty image name.");
+            names.Add(name);
+
+            ulong pointCount = reader.ReadUInt64();
+            if (pointCount > (ulong)((stream.Length - stream.Position) / 24))
+                throw new InvalidDataException("COLMAP images.bin point observation count exceeds the remaining file length.");
+            stream.Seek(checked((long)pointCount * 24L), SeekOrigin.Current);
+        }
+
+        if (stream.Position != stream.Length)
+            throw new InvalidDataException("COLMAP images.bin contains unexpected trailing data.");
+        return names;
+    }
+
     public static IReadOnlyList<Hce600ColmapCameraCenter> ReadRegisteredCameraCenters(string colmapImagesTxt) =>
         ReadColmapCameraPoses(colmapImagesTxt).Select(camera =>
             new Hce600ColmapCameraCenter(camera.ImageName, camera.Center.X, camera.Center.Y, camera.Center.Z)).ToArray();
