@@ -840,6 +840,7 @@ namespace ExpertNormCAD
                         block.Selected = false;
                         var guard = Hce600SelectedBlockRunner.EvaluateResumeGuard(outputRoot, block);
                         block.ResumeGuardLabel = guard.Label;
+                        block.DisplayStatus = guard.Label;
                         block.ResumeGuardReason = guard.Message;
                     }
                     _resumeInspection = inspection;
@@ -1196,6 +1197,7 @@ namespace ExpertNormCAD
                     item.Status == "Failed")
                 {
                     block.ResumeGuardLabel = "[ОШИБКА]";
+                    block.DisplayStatus = block.ResumeGuardLabel;
                     block.ResumeGuardReason = item.Message;
                     continue;
                 }
@@ -1203,11 +1205,13 @@ namespace ExpertNormCAD
                     item.Status == "Cancelled")
                 {
                     block.ResumeGuardLabel = "[ОЖИДАЕТ]";
+                    block.DisplayStatus = block.ResumeGuardLabel;
                     block.ResumeGuardReason = item.Message;
                     continue;
                 }
                 var guard = Hce600SelectedBlockRunner.EvaluateResumeGuard(_resumeOutputRoot, block);
                 block.ResumeGuardLabel = guard.Label;
+                block.DisplayStatus = guard.Label;
                 block.ResumeGuardReason = guard.Message;
             }
             LstResumeBlocks.Items.Refresh();
