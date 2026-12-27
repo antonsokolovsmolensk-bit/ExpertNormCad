@@ -19,7 +19,10 @@ public sealed record Hce600RtkCameraResidualRow(
     string Status,
     bool ExcludeCandidate,
     double? PlanResidualMeters = null,
-    double? HeightResidualMeters = null);
+    double? HeightResidualMeters = null,
+    double? CameraX = null,
+    double? CameraY = null,
+    double? CameraZ = null);
 
 public sealed record Hce600RtkCameraResidualReport(
     int RegisteredCameras,
@@ -92,7 +95,8 @@ public static class Hce600PooledSparseModelQa
                 rows.Add(new Hce600RtkCameraResidualRow(camera.ImageName,
                     frameNamespace.TryResolveColmapName(camera.ImageName, out var unresolvedBinding)
                         ? unresolvedBinding.FrameKey : string.Empty,
-                    null, null, null, null, "NO_RTK_KEEP", false));
+                    null, null, null, null, "NO_RTK_KEEP", false,
+                    null, null, camera.X, camera.Y, camera.Z));
                 continue;
             }
 
@@ -105,7 +109,7 @@ public static class Hce600PooledSparseModelQa
             string status = ClassifyResidual(planResidual, heightResidual);
             rows.Add(new Hce600RtkCameraResidualRow(camera.ImageName, binding.FrameKey,
                 east, north, height, residual, status, status == "REJECT",
-                planResidual, heightResidual));
+                planResidual, heightResidual, camera.X, camera.Y, camera.Z));
         }
 
         return new Hce600RtkCameraResidualReport(
@@ -128,7 +132,7 @@ public static class Hce600PooledSparseModelQa
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(csvPath))!);
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(jsonPath))!);
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(imageNamesToRemovePath))!);
-        var csv = new StringBuilder("ImageName,FrameKey,Easting,Northing,Elevation,Residual_3D_m,Residual_Plan_m,Residual_Height_m,Status,ExcludeCandidate\r\n");
+        var csv = new StringBuilder("ImageName,FrameKey,Easting,Northing,Elevation,CameraX,CameraY,CameraZ,Residual_3D_m,Residual_Plan_m,Residual_Height_m,Status,ExcludeCandidate\r\n");
         foreach (var row in report.Rows)
         {
             csv.Append(Csv(row.ImageName)).Append(',')
@@ -136,6 +140,9 @@ public static class Hce600PooledSparseModelQa
                 .Append(Number(row.Easting)).Append(',')
                 .Append(Number(row.Northing)).Append(',')
                 .Append(Number(row.Elevation)).Append(',')
+                .Append(Number(row.CameraX)).Append(',')
+                .Append(Number(row.CameraY)).Append(',')
+                .Append(Number(row.CameraZ)).Append(',')
                 .Append(Number(row.ResidualMeters)).Append(',')
                 .Append(Number(row.PlanResidualMeters)).Append(',')
                 .Append(Number(row.HeightResidualMeters)).Append(',')
