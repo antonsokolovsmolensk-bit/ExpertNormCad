@@ -1568,3 +1568,15 @@ Resume inspection recognizes `sparse_aligned_full` and `sparse_openmvs_filtered`
 - Reports show the exact confirmed axle count (including 5, not a collapsed 5+ display) and compact Russian vehicle categories. Manual edits refresh the interval/ПОС-АД summary and equivalent-intensity calculations.
 - Traffic keeps a project/object-local SQLite memory table of manually corrected vehicle crops, 64-bit visual fingerprints, category and exact axle count. The event frame/crop is captured automatically; changing category/axles in the journal marks the correction and stores the example without a separate file-copy/save operation. Passenger cars and motorcycles default to two axles. Confirmed examples can be reused only when visual fingerprint and aspect ratio match conservatively; ambiguous or weak matches do not override the detector. This is exemplar memory, not an online YOLOX weight update.
 - Regression coverage includes compact low-confidence truck refinement, exact axle display, memory persistence/matching and cross-class suppression. Exact-HEAD Windows CI remains required before control prerelease publication.
+
+## Контрольный pooled recovery после полевого прогона 27.12.2026
+
+Для Block 1 (GLOBAL/HCE600-GRAPH-0001, Run 20261227_070123_044, BlockId 9FF06F7FAB5AE9EA) зафиксирован валидный sparse результат 439/475 кадров (92,4%) со средней ошибкой репроекции 0,557 px. image_registrator не добавил камер; падение model_converter (0xC0000409) после него не должно приводить к повторному mapper.
+
+Правила восстановления:
+- Если локальная pooled database.db валидна и sparse_mapper/0 содержит полный бинарный набор, Resume пропускает matching и mapper и продолжает с model_aligner (Sim3).
+- Перед TXT-конвертацией создаётся output directory. Выход image_registrator принимается только если число зарегистрированных камер увеличилось; иначе используется исходная mapper-модель, сохраняющая COLMAP 4.1.1 rigs/frames.
+- При ненулевом коде model_converter список зарегистрированных изображений извлекается C# из images.bin для построения reference list model_aligner.
+- Неизменяемая sparse_aligned_full и RTK CSV/JSON сохраняются. Допуск ≤0,5 м; 0,5–1,0 м — предупреждение без исключения; >1,0 м — кандидат; кадры без RTK сохраняются. В OpenMVS передаётся только валидированная sparse_openmvs_filtered.
+- Удаление временной pooled database.db и sidecars разрешено только после проверки собственного scene_dense_georef.ply и QA manifest. Общая _IMAGE_TASK_GRAPH/database.db не удаляется.
+- Проверка списка блоков при запуске автообработки и по кнопке остаётся read-only. Traffic включён в тот же контрольный prerelease и проверяется тем же Windows CI.
