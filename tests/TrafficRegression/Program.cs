@@ -353,7 +353,7 @@ try
 
 
     var refractoryGate = new TrafficGateCrossingDetector(hysteresisPixels: 1, minimumSpeedPixelsPerSecond: 0.1);
-    TrafficTrackedObject MakeTrack(string id, double centerX, long age) =>
+    TrafficTrackedObject MakeTrack(string id, double centerX, int age) =>
         new(id, new TrafficBoundingBox(centerX - 10, 0, centerX + 10, 20), .9, 2, "car", age);
     refractoryGate.Observe("REFRACTORY", gate, MakeTrack("A", 0, 1), 0);
     refractoryGate.Observe("REFRACTORY", gate, MakeTrack("A", 10, 2), .1);
