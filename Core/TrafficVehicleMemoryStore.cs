@@ -73,6 +73,40 @@ public static class TrafficVehicleMemoryStore
         return result;
     }
 
+    public static void SaveExample(string databasePath, string objectId, string analysisId,
+        TrafficVehicleCategory category, int axleCount, byte[] fingerprint, byte[] cropJpeg,
+        double aspectRatio, string detectorLabel, double confidence)
+    {
+        if (fingerprint is not { Length: 8 } || cropJpeg is not { Length: > 0 } ||
+            axleCount is < 2 or > 12 || !double.IsFinite(aspectRatio) || aspectRatio <= 0)
+            throw new ArgumentException("Vehicle memory sample is incomplete.");
+        var builder = new SqliteConnectionStringBuilder
+        {
+            DataSource = System.IO.Path.GetFullPath(databasePath),
+            Mode = SqliteOpenMode.ReadWrite,
+            Pooling = false
+        };
+        using var connection = new SqliteConnection(builder.ToString());
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT OR IGNORE INTO traffic_vehicle_memory
+            (object_id,analysis_id,category,axle_count,fingerprint,crop_jpeg,aspect_ratio,detector_label,confidence,created_utc)
+            VALUES ($object,$analysis,$category,$axles,$fingerprint,$crop,$aspect,$label,$confidence,$utc);
+            """;
+        command.Parameters.AddWithValue("$object", objectId);
+        command.Parameters.AddWithValue("$analysis", analysisId ?? string.Empty);
+        command.Parameters.AddWithValue("$category", category.ToString().ToUpperInvariant());
+        command.Parameters.AddWithValue("$axles", axleCount);
+        command.Parameters.AddWithValue("$fingerprint", fingerprint);
+        command.Parameters.AddWithValue("$crop", cropJpeg);
+        command.Parameters.AddWithValue("$aspect", aspectRatio);
+        command.Parameters.AddWithValue("$label", detectorLabel ?? string.Empty);
+        command.Parameters.AddWithValue("$confidence", Math.Clamp(confidence, 0, 1));
+        command.Parameters.AddWithValue("$utc", DateTime.UtcNow.ToString("O"));
+        command.ExecuteNonQuery();
+    }
+
     public static TrafficVehicleMemoryMatch? FindMatch(
         IReadOnlyList<TrafficVehicleMemoryExample> examples, byte[] fingerprint, double aspectRatio)
     {

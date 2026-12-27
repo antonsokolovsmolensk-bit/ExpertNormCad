@@ -10,7 +10,7 @@ public static class TrafficReportingRules
     public static double GetEquivalentFactor(TrafficVehicleCategory category) => category switch
     {
         TrafficVehicleCategory.PassengerCar => 1.0,
-        TrafficVehicleCategory.LightTruckOrMinibus => 1.5,
+        TrafficVehicleCategory.LightTruckOrMinibus => 1.0,
         TrafficVehicleCategory.TwoAxleHeavyTruck => 2.0,
         TrafficVehicleCategory.ThreeOrFourAxleTruck => 2.5,
         TrafficVehicleCategory.FivePlusAxleRoadTrain => 3.5,
@@ -21,12 +21,14 @@ public static class TrafficReportingRules
 
     public static string GetCategoryDisplayName(TrafficVehicleCategory category) => category switch
     {
-        TrafficVehicleCategory.PassengerCar or TrafficVehicleCategory.LightTruckOrMinibus => "Легковой",
+        TrafficVehicleCategory.PassengerCar => "Легковой автомобиль",
+        TrafficVehicleCategory.LightTruckOrMinibus => "Лёгкий грузовой автомобиль до 3,5 т / микроавтобус",
         TrafficVehicleCategory.Bus => "Автобус",
-        TrafficVehicleCategory.TwoAxleHeavyTruck or TrafficVehicleCategory.ThreeOrFourAxleTruck or
-            TrafficVehicleCategory.FivePlusAxleRoadTrain => "Грузовой",
+        TrafficVehicleCategory.TwoAxleHeavyTruck => "Средний грузовой автомобиль, 2 оси",
+        TrafficVehicleCategory.ThreeOrFourAxleTruck => "Тяжёлый грузовой автомобиль, 3–4 оси",
+        TrafficVehicleCategory.FivePlusAxleRoadTrain => "Автопоезд / тягач, 5+ осей",
         TrafficVehicleCategory.Motorcycle => "Мотоцикл",
-        _ => "Прочие"
+        _ => "Прочие ТС"
     };
 
     public static string GetDirectionDisplayName(string direction) => direction switch
@@ -45,7 +47,7 @@ public static class TrafficReportingRules
     };
 
     public static string GetAxleDisplayName(int? axleCount) => axleCount is null
-        ? "Не определено" : axleCount.Value >= 5 ? "5+" : axleCount.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        ? "Не определено" : axleCount.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     public static double ToAverageDailyTraffic(double hourlyIntensity, double peakHourShare)
     {

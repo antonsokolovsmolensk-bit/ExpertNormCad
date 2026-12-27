@@ -39,6 +39,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
     private readonly Dictionary<string, double> _lastGateCrossingTimes = new(StringComparer.Ordinal);
     private TrafficCrossingRow? _selectedCrossing;
     private readonly Dictionary<string, TrafficTrackSummary> _tracks = new(StringComparer.Ordinal);
+    private IReadOnlyList<TrafficVehicleMemoryExample> _vehicleMemory = Array.Empty<TrafficVehicleMemoryExample>();
     private string? _videoPath;
     private string? _modelPath;
     private double _videoFps;
@@ -80,10 +81,16 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         _objectId = objectId;
         LstGates.ItemsSource = _gates;
         GridTrafficCrossings.ItemsSource = _crossings;
-        if (GridTrafficCrossings.Columns[8] is DataGridComboBoxColumn categoryColumn)
-            categoryColumn.ItemsSource = Enum.GetNames<TrafficVehicleCategory>();
+        var categoryColumn = GridTrafficCrossings.Columns.OfType<DataGridComboBoxColumn>()
+            .FirstOrDefault(c => string.Equals(c.Header?.ToString(), "Категория ТС", StringComparison.Ordinal));
+        if (categoryColumn != null)
+            categoryColumn.ItemsSource = Enum.GetValues<TrafficVehicleCategory>()
+                .Select(c => new TrafficCategoryOption(c.ToString(), TrafficReportingRules.GetCategoryDisplayName(c)))
+                .ToArray();
         string db = TrafficObjectDataRootResolver.InitializeTrafficDatabase(objectId);
-        TxtTrafficStatus.Text = "Изолированная база объекта: " + db;
+        _databasePath = db;
+        _vehicleMemory = TrafficVehicleMemoryStore.LoadExamples(db, objectId);
+        TxtTrafficStatus.Text = "Изолированная база объекта: " + db + $" · примеров памяти: {_vehicleMemory.Count}";
         Loaded += TrafficAnalysisWindow_Loaded;
     }
 
@@ -639,6 +646,8 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         _cancellation = new CancellationTokenSource();
         try
         {
+            _databasePath = TrafficObjectDataRootResolver.InitializeTrafficDatabase(_objectId);
+            _vehicleMemory = TrafficVehicleMemoryStore.LoadExamples(_databasePath, _objectId);
             var tracker = new TrafficByteTrack();
             var gateDetector = new TrafficGateCrossingDetector();
             var progress = new Progress<TrafficVideoStreamProgress>(p =>
@@ -681,11 +690,14 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                             var crossing = gateDetector.Observe(gateDefinition.GateId, gateDefinition.Gate!.Value,
                                 item, frame.TimestampSeconds);
                             if (crossing == null) continue;
-                            var category = TrafficVehicleClassifier.MapCategory(crossing.VehicleLabel);
+                            var category = TrafficVehicleClassifier.RefineDetectorCategory(
+                                crossing.VehicleLabel, crossing.Confidence, item.Box, bgr.Width, bgr.Height);
                             TrafficAxleEvidence evidence;
                             int? suggestedAxleCount = null;
                             string detectorAxleReason = string.Empty;
-                            if (crossing.VehicleLabel is "truck" or "bus")
+                            if (category is TrafficVehicleCategory.TwoAxleHeavyTruck or
+                                TrafficVehicleCategory.ThreeOrFourAxleTruck or TrafficVehicleCategory.FivePlusAxleRoadTrain or
+                                TrafficVehicleCategory.Bus)
                             {
                                 var wheels = TrafficWheelArchDetector.Detect(bgr, item.Box);
                                 suggestedAxleCount = wheels.EstimatedAxleCount > 0 ? wheels.EstimatedAxleCount : null;
@@ -695,7 +707,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                                 evidence = new TrafficAxleEvidence(wheels.EstimatedAxleCount, wheels.Confidence,
                                     wheels.WheelsOccluded || overlapped, VehicleFullyVisible: !overlapped &&
                                     item.Box.Left >= 0 && item.Box.Top >= 0 && item.Box.Right <= bgr.Width && item.Box.Bottom <= bgr.Height);
-                                if (crossing.VehicleLabel == "truck")
+                                if (category is TrafficVehicleCategory.TwoAxleHeavyTruck)
                                     category = TrafficVehicleClassifier.MapTruckCategory(wheels.EstimatedAxleCount > 0
                                         ? wheels.EstimatedAxleCount : null);
                             }
@@ -703,8 +715,20 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                                 evidence = new TrafficAxleEvidence(2, 0.95, WheelsOccluded: false, VehicleFullyVisible: true);
 
                             var classification = TrafficVehicleClassifier.Classify(category, crossing.Confidence, evidence);
-                            string axleReviewReason = !string.IsNullOrWhiteSpace(detectorAxleReason)
-                                ? detectorAxleReason : classification.ReviewReason;
+                            var memorySample = CaptureVehicleMemorySample(bgr, item.Box);
+                            double aspectRatio = item.Box.Width / Math.Max(1.0, item.Box.Height);
+                            var memoryMatch = TrafficVehicleMemoryStore.FindMatch(
+                                _vehicleMemory, memorySample.Fingerprint, aspectRatio);
+                            if (memoryMatch != null)
+                            {
+                                category = memoryMatch.Category;
+                                classification = new TrafficVehicleClassification(category, memoryMatch.AxleCount,
+                                    TrafficAxleReviewStatus.Confirmed, Math.Max(crossing.Confidence, 0.98),
+                                    1.0, "MEMORY_MATCH");
+                            }
+                            string axleReviewReason = memoryMatch != null ? "MEMORY_MATCH" :
+                                !string.IsNullOrWhiteSpace(detectorAxleReason)
+                                    ? detectorAxleReason : classification.ReviewReason;
                             if (_tracks.TryGetValue(crossing.TrackId, out var trackSummary))
                             {
                                 trackSummary.Category = category;
@@ -721,7 +745,8 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                                 crossing.VehicleLabel, category.ToString(),
                                 classification.AxleStatus == TrafficAxleReviewStatus.NeedsReview ? "NEEDS_REVIEW" : "CONFIRMED",
                                 crossing.Confidence, classification.AxleCount, frame.FrameIndex, item.Box,
-                                axleReviewReason, classification.AxleConfidence, suggestedAxleCount, headwaySeconds);
+                                axleReviewReason, classification.AxleConfidence, suggestedAxleCount, headwaySeconds,
+                                memorySample.Fingerprint, memorySample.CropJpeg, aspectRatio);
                             crossingRow.ManualReviewed = classification.AxleStatus == TrafficAxleReviewStatus.Confirmed;
                             // Marshal each event to the UI-bound collection immediately; the analysis decoder keeps running independently.
                             await Dispatcher.InvokeAsync(() => _crossings.Add(crossingRow));
@@ -781,21 +806,79 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                 if (row.AxleCount.HasValue && row.AxleCount.Value is < 2 or > 12)
                     throw new InvalidDataException($"Число осей у TrackId {row.TrackId} должно быть от 2 до 12.");
                 row.Category = category.ToString();
-                reviews.Add(new TrafficManualReviewRecord(row.TrackId, category, row.AxleCount, row.ManualReviewed));
+                reviews.Add(new TrafficManualReviewRecord(row.TrackId, category, row.AxleCount, row.ManualReviewed,
+                    row.MemoryFingerprint, row.MemoryCropJpeg, row.AspectRatio, row.DetectorLabel, row.Confidence));
             }
 
             var saved = TrafficAnalysisStore.SaveManualReview(_databasePath, _analysisId,
                 reviews, _videoDuration, intervalSeconds: 900);
+            _vehicleMemory = TrafficVehicleMemoryStore.LoadExamples(_databasePath, _objectId);
             foreach (var row in _crossings)
                 row.ReviewStatus = row.ManualReviewed && row.AxleCount.HasValue ? "CONFIRMED" : "NEEDS_REVIEW";
             GridTrafficIntervals.ItemsSource = BuildIntervals(_videoDuration);
             GridTrafficCrossings.Items.Refresh();
-            TxtTrafficStatus.Text = $"Ручная проверка сохранена: tracks={saved.UpdatedTracks}, crossings={saved.UpdatedCrossings}, интервальных строк={saved.IntervalRows}. База: TrafficAnalysis.sqlite.";
+            TxtTrafficStatus.Text = $"Проверка сохранена: tracks={saved.UpdatedTracks}, crossings={saved.UpdatedCrossings}, строк отчёта={saved.IntervalRows}; память ТС: {_vehicleMemory.Count} подтверждённых примеров.";
         }
         catch (Exception ex)
         {
             MessageBox.Show(this, ex.Message, "Ручная проверка трафика", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
+    }
+
+    private void GridTrafficCrossings_CellEditEnding(object sender, DataGridCellEditEndingEventArgs e)
+    {
+        if (e.Row.Item is not TrafficCrossingRow row) return;
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (Enum.TryParse<TrafficVehicleCategory>(row.Category, true, out var category) &&
+                category is TrafficVehicleCategory.PassengerCar or TrafficVehicleCategory.Motorcycle)
+                row.AxleCount = 2;
+            row.ManualReviewed = true;
+            PersistVehicleMemoryExample(row);
+            GridTrafficIntervals.ItemsSource = BuildIntervals(_videoDuration);
+            GridTrafficCrossings.Items.Refresh();
+        }));
+    }
+
+    private void PersistVehicleMemoryExample(TrafficCrossingRow row)
+    {
+        if (string.IsNullOrWhiteSpace(_databasePath) || row.MemoryFingerprint is not { Length: 8 } ||
+            row.MemoryCropJpeg is not { Length: > 0 } || !row.AxleCount.HasValue ||
+            !Enum.TryParse<TrafficVehicleCategory>(row.Category, true, out var category) ||
+            row.AxleCount.Value is < 2 or > 12) return;
+        try
+        {
+            TrafficVehicleMemoryStore.SaveExample(_databasePath, _objectId, _analysisId ?? "LIVE_REVIEW",
+                category, row.AxleCount.Value, row.MemoryFingerprint, row.MemoryCropJpeg,
+                row.AspectRatio, row.DetectorLabel, row.Confidence);
+            _vehicleMemory = TrafficVehicleMemoryStore.LoadExamples(_databasePath, _objectId);
+            TxtTrafficStatus.Text = $"Исправление автоматически сохранено в памяти ТС. Подтверждённых примеров: {_vehicleMemory.Count}.";
+        }
+        catch (Exception ex)
+        {
+            TxtTrafficStatus.Text = "Не удалось сохранить пример в памяти ТС: " + ex.Message;
+        }
+    }
+
+    private static (byte[] Fingerprint, byte[] CropJpeg) CaptureVehicleMemorySample(Mat frame, TrafficBoundingBox box)
+    {
+        int left = Math.Clamp((int)Math.Floor(box.Left), 0, frame.Width - 1);
+        int top = Math.Clamp((int)Math.Floor(box.Top), 0, frame.Height - 1);
+        int right = Math.Clamp((int)Math.Ceiling(box.Right), left + 1, frame.Width);
+        int bottom = Math.Clamp((int)Math.Ceiling(box.Bottom), top + 1, frame.Height);
+        using var crop = new Mat(frame, new OpenCvSharp.Rect(left, top, right - left, bottom - top));
+        using var gray = new Mat();
+        using var resized = new Mat();
+        Cv2.CvtColor(crop, gray, ColorConversionCodes.BGR2GRAY);
+        Cv2.Resize(gray, resized, new OpenCvSharp.Size(9, 8), 0, 0, InterpolationFlags.Area);
+        var fingerprint = new byte[8];
+        for (int y = 0; y < 8; y++)
+            for (int x = 0; x < 8; x++)
+                if (resized.At<byte>(y, x) > resized.At<byte>(y, x + 1))
+                    fingerprint[y] |= (byte)(1 << x);
+        if (!Cv2.ImEncode(".jpg", crop, out byte[] jpeg))
+            throw new InvalidDataException("Не удалось сохранить кадр транспортного средства для памяти.");
+        return (fingerprint, jpeg);
     }
 
     private double PeakHourShare => ParsePositive(TxtPeakShare.Text, "Доля часа пик", 0.001, 1.0);
@@ -1150,6 +1233,8 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         base.OnClosed(e);
     }
 
+    private sealed record TrafficCategoryOption(string Value, string Display);
+
     private sealed class TrafficGateDefinition(string gateId, string name, string entryDirection)
     {
         public string GateId { get; } = gateId;
@@ -1180,14 +1265,20 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         public TrafficCrossingRow(string trackId, string gateId, double timestampSeconds, string direction,
             string detectorLabel, string category, string reviewStatus, double confidence, int? axleCount,
             long frameIndex, TrafficBoundingBox box, string reviewReason, double axleConfidence, int? suggestedAxleCount,
-            double? headwaySeconds)
+            double? headwaySeconds, byte[] memoryFingerprint, byte[] memoryCropJpeg, double aspectRatio)
         {
             TrackId = trackId; GateId = gateId; TimestampSeconds = timestampSeconds; Direction = direction;
             DetectorLabel = detectorLabel; Category = category; ReviewStatus = reviewStatus;
             Confidence = confidence; AxleCount = axleCount; FrameIndex = frameIndex; Box = box;
             ReviewReason = reviewReason; AxleConfidence = axleConfidence; SuggestedAxleCount = suggestedAxleCount;
             HeadwaySeconds = headwaySeconds;
+            MemoryFingerprint = memoryFingerprint;
+            MemoryCropJpeg = memoryCropJpeg;
+            AspectRatio = aspectRatio;
         }
+        public byte[] MemoryFingerprint { get; }
+        public byte[] MemoryCropJpeg { get; }
+        public double AspectRatio { get; }
         public string TrackId { get; }
         public string GateId { get; }
         public double TimestampSeconds { get; }

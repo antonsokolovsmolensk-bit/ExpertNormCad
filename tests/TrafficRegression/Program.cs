@@ -465,20 +465,28 @@ try
 
 
     Require(Math.Abs(TrafficReportingRules.GetEquivalentFactor(TrafficVehicleCategory.PassengerCar) - 1.0) < 1e-9 &&
-            Math.Abs(TrafficReportingRules.GetEquivalentFactor(TrafficVehicleCategory.LightTruckOrMinibus) - 1.5) < 1e-9 &&
+            Math.Abs(TrafficReportingRules.GetEquivalentFactor(TrafficVehicleCategory.LightTruckOrMinibus) - 1.0) < 1e-9 &&
             Math.Abs(TrafficReportingRules.GetEquivalentFactor(TrafficVehicleCategory.TwoAxleHeavyTruck) - 2.0) < 1e-9 &&
             Math.Abs(TrafficReportingRules.GetEquivalentFactor(TrafficVehicleCategory.ThreeOrFourAxleTruck) - 2.5) < 1e-9 &&
             Math.Abs(TrafficReportingRules.GetEquivalentFactor(TrafficVehicleCategory.FivePlusAxleRoadTrain) - 3.5) < 1e-9 &&
             Math.Abs(TrafficReportingRules.GetEquivalentFactor(TrafficVehicleCategory.Bus) - 2.5) < 1e-9 &&
             Math.Abs(TrafficReportingRules.GetEquivalentFactor(TrafficVehicleCategory.Motorcycle) - 0.5) < 1e-9,
         "Traffic equivalent factors do not match the project profile.");
-    Require(TrafficReportingRules.GetAxleDisplayName(5) == "5+" && TrafficReportingRules.GetAxleDisplayName(4) == "4",
-        "Five-or-more axle results must be displayed as 5+.");
+    Require(TrafficReportingRules.GetAxleDisplayName(5) == "5" && TrafficReportingRules.GetAxleDisplayName(4) == "4",
+        "The report must display the exact confirmed axle count.");
     Require(Math.Abs(TrafficReportingRules.ToAverageDailyTraffic(900, 0.09) - 10000) < 1e-9,
         "Peak-hour to average-daily conversion must divide by the peak-hour share.");
     Require(TrafficVehicleClassifier.MapCategory("motorcycle") == TrafficVehicleCategory.Motorcycle &&
-            TrafficVehicleClassifier.MapCategory("truck") == TrafficVehicleCategory.TwoAxleHeavyTruck,
-        "COCO motorcycle/truck labels were not mapped to traffic categories.");
+            TrafficVehicleClassifier.MapCategory("truck") == TrafficVehicleCategory.TwoAxleHeavyTruck &&
+            TrafficVehicleClassifier.MapCategory("minivan") == TrafficVehicleCategory.PassengerCar,
+        "COCO motorcycle/truck or compact passenger-van labels were not mapped to traffic categories.");
+    Require(TrafficVehicleClassifier.RefineDetectorCategory("truck", .55,
+                new TrafficBoundingBox(100, 100, 220, 160), 2560, 1440) == TrafficVehicleCategory.PassengerCar &&
+            TrafficVehicleClassifier.RefineDetectorCategory("truck", .82,
+                new TrafficBoundingBox(100, 100, 220, 160), 2560, 1440) == TrafficVehicleCategory.TwoAxleHeavyTruck &&
+            TrafficVehicleClassifier.RefineDetectorCategory("truck", .55,
+                new TrafficBoundingBox(100, 100, 600, 300), 2560, 1440) == TrafficVehicleCategory.TwoAxleHeavyTruck,
+        "Low-confidence compact truck detections must be refined to passenger cars without demoting large or confident trucks.");
     var passengerDefault = TrafficVehicleClassifier.Classify(TrafficVehicleCategory.PassengerCar, .95,
         new TrafficAxleEvidence(0, 0, WheelsOccluded: true, VehicleFullyVisible: false));
     var motorcycleDefault = TrafficVehicleClassifier.Classify(TrafficVehicleCategory.Motorcycle, .95,
@@ -528,7 +536,22 @@ try
             "XLSX coefficients must round-trip as numeric double cells, not date/text cells.");
     }
 
-    Console.WriteLine("Traffic axle defaults, wheel-arch heuristic, coefficients, SGSI and core pipeline regression: PASS");
+    var sampleFingerprint = new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 };
+    var sampleCrop = new byte[] { 255, 216, 255, 217 };
+    TrafficVehicleMemoryStore.SaveExample(databasePath, objectId, "MEMORY_TEST",
+        TrafficVehicleCategory.ThreeOrFourAxleTruck, 4, sampleFingerprint, sampleCrop,
+        2.1, "truck", .64);
+    var memoryExamples = TrafficVehicleMemoryStore.LoadExamples(databasePath, objectId);
+    var memoryMatch = TrafficVehicleMemoryStore.FindMatch(memoryExamples,
+        new byte[] { 1, 2, 3, 4, 5, 6, 7, 9 }, 2.12);
+    Require(memoryMatch != null && memoryMatch.Category == TrafficVehicleCategory.ThreeOrFourAxleTruck &&
+            memoryMatch.AxleCount == 4 && memoryMatch.HammingDistance == 1,
+        "A manually confirmed vehicle category and exact axle count were not retained and matched by the project memory.");
+    Require(TrafficVehicleMemoryStore.FindMatch(memoryExamples,
+        new byte[] { 255, 255, 255, 255, 255, 255, 255, 255 }, 2.1) is null,
+        "Vehicle memory must not force a classification when visual similarity is insufficient.");
+
+    Console.WriteLine("Traffic deduplication, passenger-vehicle refinement, confirmed vehicle memory, axle counts, coefficients and core pipeline regression: PASS");
 }
 finally
 {
