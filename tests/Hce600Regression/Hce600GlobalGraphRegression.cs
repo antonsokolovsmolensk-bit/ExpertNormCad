@@ -194,6 +194,7 @@ public static class Hce600GlobalGraphRegression
         TestRawMatchImporterExport(root);
         TestRawMatchesPreservedWhenRansacRejectsGeometry(root);
         TestRunPooledAsyncAcceptsRansacRejectedRawPairs(root);
+        TestPooledMapperFallbackSelection();
         TestPooledResumeKeepsExistingBlockDatabase(root);
         TestResumePrefersLatestTopUpDatabase(root);
         TestFullOpenCvTriangulation();
@@ -575,6 +576,20 @@ CREATE TABLE two_view_geometries(pair_id INTEGER PRIMARY KEY, rows INTEGER NOT N
             databasePath, pairIds);
         Require(ransacRejected == rejectedCount,
             "RunPooledAsync must report all 651 raw-match pairs rejected by the min_num_inliers=15 geometry gate and continue to Mapper; absence of two_view_geometries is not a block-fatal error.");
+    }
+
+    private static void TestPooledMapperFallbackSelection()
+    {
+        Require(Hce600BlockStitchEngine.ShouldRunPooledOrdinaryMapperFallback(3, 80),
+            "A successful pose_prior_mapper process with only 3 registered frames must trigger ordinary mapper fallback.");
+        Require(!Hce600BlockStitchEngine.ShouldRunPooledOrdinaryMapperFallback(80, 80),
+            "The ordinary mapper fallback must not run when pose_prior_mapper reaches the registration minimum.");
+        Require(Hce600BlockStitchEngine.ShouldPreferPooledOrdinaryMapperFallback(3, 120),
+            "The fallback model must be selected when it registers more frames than the prior model.");
+        Require(!Hce600BlockStitchEngine.ShouldPreferPooledOrdinaryMapperFallback(120, 3),
+            "The fallback model must not replace a better pose-prior model.");
+        Require(!Hce600BlockStitchEngine.ShouldPreferPooledOrdinaryMapperFallback(120, 120),
+            "Equal-size models must keep the original pose-prior result deterministically.");
     }
 
     private static void TestPooledResumeKeepsExistingBlockDatabase(string root)
