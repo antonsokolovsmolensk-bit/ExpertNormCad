@@ -2523,3 +2523,6 @@ Commits: production `e1b4109fcc1f088f9775eae85327d52ae58faca3`; regression `75ec
 - Stable `main` / `v1.10.56` remain unchanged.
 
 - Status refinement: manifest state `OVERVIEW` is shown as «Готово» (the block finished with an overview-only result, not an execution error); its stored explanation is displayed as a note rather than mislabeled as an error. `NEEDS_REVIEW` / `FAILED` remain «Ошибка», with Resume Guard disposition kept separate.
+
+
+- Candidate refreshed after final pooled-status semantics: `OVERVIEW` is visibly complete but retains its note; `NEEDS_REVIEW` / `FAILED` show an error while the Resume Guard remains independently actionable. The selected row and checked set persist across read-only refreshes. This exact commit supersedes the earlier candidate; only its own green Windows CI may authorize the release.
