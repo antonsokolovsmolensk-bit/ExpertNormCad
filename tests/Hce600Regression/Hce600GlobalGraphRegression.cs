@@ -641,16 +641,22 @@ CREATE TABLE descriptors(image_id INTEGER PRIMARY KEY, rows INTEGER NOT NULL);";
         string[] smallPrimary = Enumerable.Range(1, 5).Select(i => "task-small/frame_" + i + ".jpg").ToArray();
         string[] runningPrimary = Enumerable.Range(1, 6).Select(i => "task-running/frame_" + i + ".jpg").ToArray();
         string[] runningContext = new[] { "task-context/frame_1.jpg", "task-context/frame_2.jpg" };
+        string[] overviewPrimary = Enumerable.Range(1, 6).Select(i => "task-overview/frame_" + i + ".jpg").ToArray();
         var small = new Hce600PooledBlockPlanner.Block("POOL/TEST/SMALL", "ctx-small", 0, 1, 2, 3,
             smallPrimary, Array.Empty<string>(), false);
         var running = new Hce600PooledBlockPlanner.Block("POOL/TEST/RUNNING", "ctx-running", 2, 4, 5, 6,
             runningPrimary, runningContext, false);
-        var owners = smallPrimary.Concat(runningPrimary).ToDictionary(x => x,
-            x => x.StartsWith("task-small/", StringComparison.Ordinal) ? small.Key : running.Key,
+        var overview = new Hce600PooledBlockPlanner.Block("POOL/TEST/OVERVIEW", "ctx-overview", 3, 5, 6, 7,
+            overviewPrimary, Array.Empty<string>(), false);
+        var allPrimary = smallPrimary.Concat(runningPrimary).Concat(overviewPrimary).ToArray();
+        var owners = allPrimary.ToDictionary(x => x,
+            x => x.StartsWith("task-small/", StringComparison.Ordinal) ? small.Key
+                : x.StartsWith("task-running/", StringComparison.Ordinal) ? running.Key : overview.Key,
             StringComparer.OrdinalIgnoreCase);
         Hce600PooledManifestStore.SaveNew(outputRoot,
-            new Hce600PooledBlockPlanner.Plan(new[] { small, running }, owners, Array.Empty<string>()));
+            new Hce600PooledBlockPlanner.Plan(new[] { small, running, overview }, owners, Array.Empty<string>()));
         Hce600PooledManifestStore.UpdateBlockState(outputRoot, running.Key, "RUNNING");
+        Hce600PooledManifestStore.UpdateBlockState(outputRoot, overview.Key, "OVERVIEW", "Completed as overview-only output.");
 
         string blockId = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
             System.Text.Encoding.UTF8.GetBytes(running.Key)))[..16];
@@ -662,6 +668,7 @@ CREATE TABLE descriptors(image_id INTEGER PRIMARY KEY, rows INTEGER NOT NULL);";
         var inspected = Hce600PooledResumeInspection.Inspect(outputRoot);
         var smallItem = inspected.Queue.Blocks.Single(x => x.Key == small.Key);
         var runningItem = inspected.Queue.Blocks.Single(x => x.Key == running.Key);
+        var overviewItem = inspected.Queue.Blocks.Single(x => x.Key == overview.Key);
         Require(smallItem.DisplayStatus == "[Пропущен <6 кадров]" &&
             smallItem.PrimaryFrameCount == 5 && smallItem.ContextFrameCount == 0,
             "Pooled inspection UI must show the explicit skipped-under-six status and Primary/Context counts.");
@@ -669,6 +676,8 @@ CREATE TABLE descriptors(image_id INTEGER PRIMARY KEY, rows INTEGER NOT NULL);";
             runningItem.PrimaryFrameCount == 6 && runningItem.ContextFrameCount == 2 &&
             runningItem.ImagePaths.Count == 8,
             "Pooled inspection UI must expose the running status and the complete Primary/Context frame inventory.");
+        Require(overviewItem.DisplayStatus == "[Готово]" && overviewItem.Error == "Completed as overview-only output.",
+            "Pooled inspection must distinguish a completed overview product from an error state.");
         Require(string.Equals(runningItem.WorkspacePath, latestRunWorkspace, StringComparison.OrdinalIgnoreCase) &&
             runningItem.OutputSummary.Contains(Path.Combine(latestRunWorkspace, "database.db"), StringComparison.OrdinalIgnoreCase) &&
             runningItem.PlannerParameters.Contains("Ярус H=2", StringComparison.Ordinal) &&
