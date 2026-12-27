@@ -43,11 +43,15 @@ public static class Hce600PooledZoneSplitter
         IReadOnlyList<Hce600CameraAccuracy> cameras, CancellationToken token = default,
         double guardRadiusMeters = 10.0,
         IReadOnlyList<PrimaryOwnerCamera>? globalPrimaryOwners = null,
-        string? currentBlockId = null)
+        string? currentBlockId = null,
+        double groundCorridorRadiusMeters = 10.0)
     {
         if (!double.IsFinite(guardRadiusMeters) || guardRadiusMeters < 0)
             throw new ArgumentOutOfRangeException(nameof(guardRadiusMeters),
                 "Защитный радиус должен быть конечным и неотрицательным.");
+        if (!double.IsFinite(groundCorridorRadiusMeters) || groundCorridorRadiusMeters < 0)
+            throw new ArgumentOutOfRangeException(nameof(groundCorridorRadiusMeters),
+                "Радиус наземного RTK-коридора должен быть конечным и неотрицательным.");
         if (!File.Exists(sourcePly)) throw new FileNotFoundException("Геопривязанное облако не найдено.", sourcePly);
         if (cameras == null || cameras.Count == 0)
             throw new InvalidDataException("Нет индивидуальных оценок зарегистрированных камер; зональное разделение запрещено.");
@@ -86,14 +90,6 @@ public static class Hce600PooledZoneSplitter
             long overviewCount = WriteSubset(sourcePly, overviewPath, IsOwned, token);
             return new Result(workingPath, overviewPath, 0, overviewCount);
         }
-        if (goodCount == cameras.Count)
-        {
-            TryDelete(overviewPath);
-            TryDelete(Path.ChangeExtension(overviewPath, ".json"));
-            long workingCount = WriteSubset(sourcePly, workingPath, IsOwned, token);
-            return new Result(workingPath, overviewPath, workingCount, 0);
-        }
-
         string workingBody = workingPath + ".body.tmp";
         string overviewBody = overviewPath + ".body.tmp";
         long working = 0, overview = 0;
@@ -112,7 +108,14 @@ public static class Hce600PooledZoneSplitter
                             <= guardRadiusMeters * guardRadiusMeters;
                     var nearest = insideGuard ? null :
                         Nearest(tree, vertex.X, vertex.Y, null, double.PositiveInfinity);
-                    bool isWorking = !insideGuard && nearest?.WithinEngineeringTolerance == true;
+                    double dx = nearest is null ? double.PositiveInfinity : vertex.X - nearest.Easting;
+                    double dy = nearest is null ? double.PositiveInfinity : vertex.Y - nearest.Northing;
+                    double dz = nearest is null ? double.PositiveInfinity : vertex.Z - nearest.Height;
+                    double groundDistance = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+                    bool insideGroundCorridor = nearest is not null &&
+                        (groundCorridorRadiusMeters <= 0 || groundDistance <= groundCorridorRadiusMeters);
+                    bool isWorking = !insideGuard && insideGroundCorridor &&
+                        nearest?.WithinEngineeringTolerance == true;
                     WriteVertex(isWorking ? w : o, vertex);
                     if (isWorking) working++; else overview++;
                 }, token);
