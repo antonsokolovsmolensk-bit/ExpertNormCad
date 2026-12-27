@@ -2330,7 +2330,7 @@ static void TestHce600SelectedBlockRunnerArguments()
         AlignerArg("--alignment_type") == "custom" &&
         AlignerArg("--alignment_max_error") == "1.0" &&
         AlignerArg("--min_common_images") == "6" &&
-        AlignerArg("--estimate_scale") == "1" &&
+        !pooledAligner.Contains("--estimate_scale") &&
         AlignerArg("--transform_path") == "sim3.txt",
         "Pooled model_aligner must RANSAC-align Cartesian local E/N/H camera centers and estimate a full Sim3.");
     var uavPooledMapper = Hce600BlockStitchEngine.BuildPooledPosePriorMappingArguments(
