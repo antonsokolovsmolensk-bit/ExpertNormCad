@@ -152,7 +152,7 @@ public static class Hce600PooledSparseModelQa
         File.WriteAllText(csvPath, csv.ToString(), new UTF8Encoding(true));
         File.WriteAllText(jsonPath, JsonSerializer.Serialize(new
         {
-            schema = "HCE600_POOLED_RTK_CAMERA_RESIDUALS_V1",
+            schema = "HCE600_POOLED_RTK_CAMERA_RESIDUALS_V2",
             generatedUtc = DateTime.UtcNow,
             thresholdsMeters = new
             {
