@@ -807,7 +807,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                     throw new InvalidDataException($"Число осей у TrackId {row.TrackId} должно быть от 2 до 12.");
                 row.Category = category.ToString();
                 reviews.Add(new TrafficManualReviewRecord(row.TrackId, category, row.AxleCount, row.ManualReviewed,
-                    row.MemoryFingerprint, row.MemoryCropJpeg, row.AspectRatio, row.DetectorLabel, row.Confidence));
+                    row.MemoryFingerprint, row.MemoryCropJpeg, row.AspectRatio, row.DetectorLabel, row.Confidence, row.ManualCorrected));
             }
 
             var saved = TrafficAnalysisStore.SaveManualReview(_databasePath, _analysisId,
@@ -834,6 +834,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                 category is TrafficVehicleCategory.PassengerCar or TrafficVehicleCategory.Motorcycle)
                 row.AxleCount = 2;
             row.ManualReviewed = true;
+            row.ManualCorrected = true;
             PersistVehicleMemoryExample(row);
             GridTrafficIntervals.ItemsSource = BuildIntervals(_videoDuration);
             GridTrafficCrossings.Items.Refresh();
@@ -1294,6 +1295,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         public string Category { get; set; }
         public int? AxleCount { get; set; }
         public bool ManualReviewed { get; set; }
+        public bool ManualCorrected { get; set; }
         public string ReviewStatus { get; set; }
         public string ReviewStatusDisplay => TrafficReportingRules.GetReviewDisplayName(ReviewStatus) +
             (string.Equals(ReviewStatus, "NEEDS_REVIEW", StringComparison.OrdinalIgnoreCase) &&

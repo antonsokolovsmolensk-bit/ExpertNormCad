@@ -15,7 +15,7 @@ namespace ExpertNormCAD.Core;
 public sealed record TrafficManualReviewRecord(string TrackerLocalId,
     TrafficVehicleCategory Category, int? AxleCount, bool Confirmed,
     byte[]? Fingerprint = null, byte[]? CropJpeg = null, double AspectRatio = 0,
-    string DetectorLabel = "", double Confidence = 0);
+    string DetectorLabel = "", double Confidence = 0, bool ManualCorrection = false);
 
 public sealed record TrafficManualReviewResult(int UpdatedTracks, int UpdatedCrossings, int IntervalRows);
 
@@ -242,7 +242,7 @@ public static class TrafficAnalysisStore
         if (updatedTracks != rows.Length || updatedCrossings < rows.Length)
             throw new InvalidDataException("Manual review did not match every selected track and at least one crossing per track.");
 
-        foreach (var row in rows.Where(x => x.Confirmed && x.AxleCount.HasValue &&
+        foreach (var row in rows.Where(x => x.Confirmed && x.ManualCorrection && x.AxleCount.HasValue &&
                      x.Fingerprint is { Length: 8 } && x.CropJpeg is { Length: > 0 }))
             TrafficVehicleMemoryStore.InsertConfirmedExample(connection, transaction, analysisId,
                 row.Category, row.AxleCount!.Value, row.Fingerprint!, row.CropJpeg!,

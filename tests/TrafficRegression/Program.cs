@@ -352,6 +352,18 @@ try
         "Gate counted the same TrackId more than once.");
 
 
+    var refractoryGate = new TrafficGateCrossingDetector(hysteresisPixels: 1, minimumSpeedPixelsPerSecond: 0.1);
+    TrafficTrackedObject MakeTrack(string id, double centerX, long age) =>
+        new(id, new TrafficBoundingBox(centerX - 10, 0, centerX + 10, 20), .9, 2, "car", age);
+    refractoryGate.Observe("REFRACTORY", gate, MakeTrack("A", 0, 1), 0);
+    refractoryGate.Observe("REFRACTORY", gate, MakeTrack("A", 10, 2), .1);
+    Require(refractoryGate.Observe("REFRACTORY", gate, MakeTrack("A", 20, 3), .2) != null,
+        "First vehicle did not cross the refractory test gate.");
+    refractoryGate.Observe("REFRACTORY", gate, MakeTrack("B", 1, 1), .05);
+    refractoryGate.Observe("REFRACTORY", gate, MakeTrack("B", 11, 2), .15);
+    Require(refractoryGate.Observe("REFRACTORY", gate, MakeTrack("B", 21, 3), .25) is null,
+        "A near-identical second track crossing within 0.35 seconds must be suppressed.");
+
     // Multi-approach intersection: one TrackId crosses an inbound gate and a different outbound gate.
     var movementGates = new[]
     {
@@ -419,6 +431,26 @@ try
 
 
     // Raw YOLOX head decoding: one stride-8 cell, exp(width/height) and grid offset.
+    var crossClassContract = new TrafficYoloXModelContract(100, 100, "images", "output",
+        new[] { "car", "truck", "bus" }, DecodeInInference: true, Strides: Array.Empty<int>(),
+        ConfidenceThreshold: 0.25, NmsThreshold: 0.45);
+    var crossClassAdapter = new TrafficYoloXOnnxAdapter(crossClassContract);
+    float[] carTruckOverlap =
+    {
+        50, 50, 30, 20, .95f, .95f, .05f, .01f,
+        50, 50, 30, 20, .95f, .05f, .70f, .01f
+    };
+    var crossClassSuppressed = crossClassAdapter.Decode(carTruckOverlap, 2, decodeTransform);
+    Require(crossClassSuppressed.Count == 1 && crossClassSuppressed[0].Label == "car",
+        "Near-identical car/truck cross-class detections must keep the more confident class.");
+    float[] carBusOverlap =
+    {
+        50, 50, 30, 20, .95f, .95f, .01f, .01f,
+        50, 50, 30, 20, .95f, .01f, .01f, .70f
+    };
+    Require(crossClassAdapter.Decode(carBusOverlap, 2, decodeTransform).Count == 2,
+        "Cross-class duplicate suppression must not erase a bus/car overlap.");
+    
     var rawContract = new TrafficYoloXModelContract(16, 16, "images", "output",
         new[] { "car" }, DecodeInInference: false, Strides: new[] { 8 },
         ConfidenceThreshold: 0.25, NmsThreshold: 0.45);
