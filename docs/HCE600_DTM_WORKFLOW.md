@@ -1602,3 +1602,15 @@ A block-local database.db and its -wal / -shm sidecars remain eligible for clean
 - Manual category and axle corrections remain in the object-scoped Traffic SQLite store and vehicle exemplar memory. Axle values are constrained to integer buckets 2–6 (6 means 6+); automatic outliers are rejected. Manual include/exclude decisions for paired-gate candidates are persisted through the same review transaction.
 - Track ID sorting compares numeric suffixes rather than lexical text. The lower ПОС АД summary exposes the direction display value and aggregates equal gate/interval/direction/category/axle rows.
 - Regression fixtures cover translated road texture and gate transform, paired-gate confirmation/unmatched candidate behavior, manual count persistence, axle range, and existing category/axle correction behavior. Real-video acceptance remains separate from synthetic regression and requires the field video 1.mp4 (2560×1440).
+
+## Dense-first pooled block recovery and COLMAP 4.1.1 (2026-12-28)
+
+For each pooled block that has passed sparse registration QA:
+
+1. Build a local-coordinate OpenMVS dense cloud from the accepted sparse mapper model and save it as openmvs_local/scene_dense.ply. Register this artifact in the project overview as COLMAP_LOCAL_UNREGISTERED; it is a recoverable preview, not an MSK-25 product.
+2. Run COLMAP 4.1.1 model_aligner using --ref_is_gps 0 --alignment_type custom --alignment_max_error 1.0 --min_common_images 6 --transform_path .... Do not pass --estimate_scale: 4.1.1 estimates the Sim3 scale for custom alignment without that removed option.
+3. Produce sparse_aligned_full, compute rtk_camera_residuals.csv/.json, and create sparse_openmvs_filtered with image_deleter for camera residual candidates above 1.0 m. The existing connectivity/coverage QA must pass before the filtered model is accepted.
+4. If no RTK cameras were excluded, apply the saved COLMAP Sim3 (scale, quaternion, translation) to the preserved local dense PLY to create scene_dense_georef.ply. If cameras were excluded, run OpenMVS from the filtered sparse model and use that output for the final georeferenced cloud. In both cases retain the local unregistered PLY as a separate fallback artifact.
+5. If Sim3, RTK QA, or final dense processing fails, keep the local PLY visible in the overview products and mark the block for review; do not discard the already-computed sparse model or database.
+
+Resume behavior: if a selected block has a valid database.db and complete sparse_mapper/0 (images.bin, cameras.bin, points3D.bin), reuse both and skip matching/mapper. Reuse an existing local dense PLY when present. Never overwrite the original Global Graph database or mutate the source night-run directory.
