@@ -921,10 +921,10 @@ public static partial class Hce600BlockStitchEngine
                 {
                     try
                     {
-                        Hce600PooledOverviewLayer.Save(resultsRoot, existingDenseArtifact, blockNumber, blockPlan.Key,
+                        string overviewProduct = Hce600PooledOverviewLayer.Save(resultsRoot, existingDenseArtifact, blockNumber, blockPlan.Key,
                             "Existing dense cloud is available, but georeference-only repair prerequisites or a valid QA manifest are missing.",
                             "COLMAP_LOCAL_UNREGISTERED", 0, double.NaN, double.NaN);
-                        report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: dense PLY physically preserved in OVERVIEW; georeference repair prerequisites unavailable.");
+                        report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: OVERVIEW_ONLY (Только для обзорности) physically preserved; product={overviewProduct}; georeference repair prerequisites unavailable.");
                     }
                     catch (Exception overviewError)
                     {
