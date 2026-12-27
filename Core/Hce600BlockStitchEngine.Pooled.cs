@@ -1157,19 +1157,9 @@ public static partial class Hce600BlockStitchEngine
                         Hce600BlockFileMutation.ExecuteWithAttributeResetRetry(
                             () => Directory.Delete(alignedModel, recursive: true), alignedModel);
                     string alignerTransform = Path.Combine(workspace, "HCE600_MODEL_ALIGNER_SIM3.txt");
-                    await Run(colmap, new[]
-                    {
-                        "model_aligner",
-                        "--input_path", selectedModel,
-                        "--output_path", alignedModel,
-                        "--ref_images_path", alignerReferences,
-                        "--ref_is_gps", "0",
-                        "--alignment_type", "custom",
-                        "--alignment_max_error", "1.0",
-                        "--min_common_images", "6",
-                        "--estimate_scale", "1",
-                        "--transform_path", alignerTransform
-                    }, workspace, token, "POOLED", blockNumber, "pooled_model_aligner", progress);
+                    await Run(colmap, BuildPooledModelAlignerArguments(
+                    selectedModel, alignedModel, alignerReferences, alignerTransform),
+                    workspace, token, "POOLED", blockNumber, "pooled_model_aligner", progress);
                     if (!File.Exists(Path.Combine(alignedModel, "images.bin")) ||
                         !File.Exists(Path.Combine(alignedModel, "cameras.bin")) ||
                         !File.Exists(Path.Combine(alignedModel, "points3D.bin")))
