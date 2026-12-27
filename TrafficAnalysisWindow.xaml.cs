@@ -769,6 +769,8 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
             GridTrafficIntervals.ItemsSource = intervals;
             _movements = BuildGateMovements();
             string dbPath = SaveAnalysisToDatabase(duration);
+            if (_crossings.Any(x => x.ManualCorrected))
+                PersistCurrentReview();
             TxtTrafficStatus.Text = $"Готово: кадров {result.ProcessedFrameCount:N0}; уникальных ТС, пересёкших створы {IntersectionTrackCount:N0}; пересечений створов {_crossings.Count:N0}; пар «въезд→выезд» {_movements.Count:N0}; БД: {dbPath}. Оценка осей грузовых ТС и автобусов предварительная по колёсным аркам; до ручного подтверждения все такие события остаются NEEDS_REVIEW.";
         }
         catch (OperationCanceledException)
@@ -835,10 +837,47 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                 row.AxleCount = 2;
             row.ManualReviewed = true;
             row.ManualCorrected = true;
+            foreach (var sameTrack in _crossings.Where(x => x.TrackId == row.TrackId))
+            {
+                sameTrack.Category = row.Category;
+                sameTrack.AxleCount = row.AxleCount;
+                sameTrack.ManualReviewed = true;
+                sameTrack.ManualCorrected = true;
+            }
+            if (_tracks.TryGetValue(row.TrackId, out var summary) &&
+                Enum.TryParse<TrafficVehicleCategory>(row.Category, true, out var correctedCategory))
+            {
+                summary.Category = correctedCategory;
+                summary.AxleCount = row.AxleCount;
+                summary.AxleStatus = row.AxleCount.HasValue ? "CONFIRMED" : "NEEDS_REVIEW";
+            }
             PersistVehicleMemoryExample(row);
+            PersistCurrentReview();
             GridTrafficIntervals.ItemsSource = BuildIntervals(_videoDuration);
             GridTrafficCrossings.Items.Refresh();
         }));
+    }
+
+    private void PersistCurrentReview()
+    {
+        if (string.IsNullOrWhiteSpace(_analysisId) || string.IsNullOrWhiteSpace(_databasePath)) return;
+        try
+        {
+            var reviews = _crossings.GroupBy(x => x.TrackId, StringComparer.Ordinal).Select(g =>
+            {
+                var row = g.Last();
+                if (!Enum.TryParse<TrafficVehicleCategory>(row.Category, true, out var category))
+                    throw new InvalidDataException($"Неизвестная категория {row.Category}.");
+                return new TrafficManualReviewRecord(row.TrackId, category, row.AxleCount,
+                    row.ManualReviewed, row.MemoryFingerprint, row.MemoryCropJpeg, row.AspectRatio,
+                    row.DetectorLabel, row.Confidence, row.ManualCorrected);
+            }).ToArray();
+            TrafficAnalysisStore.SaveManualReview(_databasePath, _analysisId, reviews, _videoDuration, 900);
+        }
+        catch (Exception ex)
+        {
+            TxtTrafficStatus.Text = "Не удалось автоматически обновить текущую проверку: " + ex.Message;
+        }
     }
 
     private void PersistVehicleMemoryExample(TrafficCrossingRow row)
@@ -853,7 +892,8 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                 category, row.AxleCount.Value, row.MemoryFingerprint, row.MemoryCropJpeg,
                 row.AspectRatio, row.DetectorLabel, row.Confidence);
             _vehicleMemory = TrafficVehicleMemoryStore.LoadExamples(_databasePath, _objectId);
-            TxtTrafficStatus.Text = $"Исправление автоматически сохранено в памяти ТС. Подтверждённых примеров: {_vehicleMemory.Count}.";
+            row.ReviewStatus = "CONFIRMED";
+            TxtTrafficStatus.Text = $"Исправление автоматически сохранено: категория, осность и память ТС. Примеров: {_vehicleMemory.Count}.";
         }
         catch (Exception ex)
         {
