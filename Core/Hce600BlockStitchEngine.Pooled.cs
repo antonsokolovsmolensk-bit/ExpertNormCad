@@ -910,14 +910,14 @@ public static partial class Hce600BlockStitchEngine
                 blockNamespace.Materialize(imageDir);
                 string posePriorSidecarPath = Path.Combine(workspace, "posFile_NE.txt");
                 blockNamespace.WriteLocalNeSidecar(imageDir, blockControls, posePriorSidecarPath);
-                if (useOpenClPreprocessing)
+                if (useOpenClPreprocessing && !reuseSavedSparseMapper)
                 {
                     var prep = Hce600OpenClPreprocessor.PreprocessDirectory(imageDir, token,
                         message => progress?.Report($"POOLED {blockNumber}: OpenCV UMat — {message}"));
                     report.Add($"  OpenCV UMat preprocessing: processed={prep.Processed}; OpenCL path={prep.OpenClPath}; CPU fallback={prep.CpuFallback}; failed={prep.Failed}.");
                 }
 
-                if (useOpenClPreprocessing)
+                if (useOpenClPreprocessing && !reuseSavedSparseMapper)
                     throw new InvalidOperationException("OpenCL image preprocessing cannot be combined with reusing Global Graph SIFT descriptors and verified geometry. Disable preprocessing to preserve feature-index identity.");
 
                 string? model = null;
@@ -1096,35 +1096,45 @@ public static partial class Hce600BlockStitchEngine
                 string selectedModel = model;
                 int selectedRegisteredBeforeImageRegistrator = Hce600SelectedBlockRunner.CountRegisteredImagesInModel(selectedModel);
                 string registeredModel = Path.Combine(workspace, "sparse_registered");
-                try
+                if (reuseSavedSparseMapper)
                 {
-                    // COLMAP image_registrator requires the output directory to exist.
-                    Directory.CreateDirectory(registeredModel);
-                    await Run(colmap, new[]
+                    report.Add("  Resume: image_registrator skipped; continuing directly from saved sparse_mapper/0 to model_aligner.");
+                }
+                else
+                {
+                    try
                     {
-                        "image_registrator", "--database_path", database,
-                        "--input_path", model, "--output_path", registeredModel
-                    }, workspace, token, "POOLED", blockNumber, "pooled_image_registrator", progress);
-                    if (File.Exists(Path.Combine(registeredModel, "images.bin")) &&
-                        File.Exists(Path.Combine(registeredModel, "cameras.bin")) &&
-                        File.Exists(Path.Combine(registeredModel, "points3D.bin")))
-                    {
-                        int registeredAfterImageRegistrator = Hce600SelectedBlockRunner.CountRegisteredImagesInModel(registeredModel);
-                        if (registeredAfterImageRegistrator > selectedRegisteredBeforeImageRegistrator)
+                        // Clear stale output before COLMAP writes a new derived model.
+                        if (Directory.Exists(registeredModel))
+                            Hce600BlockFileMutation.ExecuteWithAttributeResetRetry(
+                                () => Directory.Delete(registeredModel, recursive: true), registeredModel);
+                        Directory.CreateDirectory(registeredModel);
+                        await Run(colmap, new[]
                         {
-                            selectedModel = registeredModel;
-                            progress?.Report($"POOLED {blockNumber}: COLMAP image_registrator expanded registered cameras {selectedRegisteredBeforeImageRegistrator} -> {registeredAfterImageRegistrator}.");
-                        }
-                        else
+                            "image_registrator", "--database_path", database,
+                            "--input_path", model, "--output_path", registeredModel
+                        }, workspace, token, "POOLED", blockNumber, "pooled_image_registrator", progress);
+                        if (File.Exists(Path.Combine(registeredModel, "images.bin")) &&
+                            File.Exists(Path.Combine(registeredModel, "cameras.bin")) &&
+                            File.Exists(Path.Combine(registeredModel, "points3D.bin")))
                         {
-                            report.Add($"  image_registrator added no cameras ({selectedRegisteredBeforeImageRegistrator} -> {registeredAfterImageRegistrator}); preserving the original mapper model and its rigs/frames structure.");
+                            int registeredAfterImageRegistrator = Hce600SelectedBlockRunner.CountRegisteredImagesInModel(registeredModel);
+                            if (registeredAfterImageRegistrator > selectedRegisteredBeforeImageRegistrator)
+                            {
+                                selectedModel = registeredModel;
+                                progress?.Report($"POOLED {blockNumber}: COLMAP image_registrator expanded registered cameras {selectedRegisteredBeforeImageRegistrator} -> {registeredAfterImageRegistrator}.");
+                            }
+                            else
+                            {
+                                report.Add($"  image_registrator added no cameras ({selectedRegisteredBeforeImageRegistrator} -> {registeredAfterImageRegistrator}); preserving the original mapper model and its rigs/frames structure.");
+                            }
                         }
                     }
-                }
-                catch (OperationCanceledException) { throw; }
-                catch (Exception ex)
-                {
-                    progress?.Report($"POOLED {blockNumber}: image_registrator fallback to mapper model: {ex.Message}");
+                    catch (OperationCanceledException) { throw; }
+                    catch (Exception ex)
+                    {
+                        progress?.Report($"POOLED {blockNumber}: image_registrator fallback to mapper model: {ex.Message}");
+                    }
                 }
 
                 int registeredImages = Hce600SelectedBlockRunner.CountRegisteredImagesInModel(selectedModel);
