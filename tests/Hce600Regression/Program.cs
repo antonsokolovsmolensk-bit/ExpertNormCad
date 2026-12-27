@@ -3616,12 +3616,6 @@ static void TestHce600BlockDiagnosticsArtifactWhitelist()
         "Frame-filter artifacts must remain text-only.");
 }
 
-sealed class DisposableRaySet : IDisposable
-{
-    public void Dispose() { }
-}
-
-
 static void TestColmapBinaryImageNameReader(string root)
 {
     string path = Path.Combine(root, "colmap-images-binary-fixture.bin");
@@ -3643,4 +3637,9 @@ static void TestColmapBinaryImageNameReader(string root)
     var names = Hce600ColmapGeoreference.ReadRegisteredImageNamesFromBinary(path);
     Require(names.Count == 1 && names[0] == "task_01/frame_0007.jpg",
         "COLMAP images.bin fallback must parse registered image names and skip point observations correctly.");
+}
+
+sealed class DisposableRaySet : IDisposable
+{
+    public void Dispose() { }
 }
