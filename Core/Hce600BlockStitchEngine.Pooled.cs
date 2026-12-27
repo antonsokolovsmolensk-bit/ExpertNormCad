@@ -1018,8 +1018,6 @@ public static partial class Hce600BlockStitchEngine
                         usePosePriors: false, captureProfile: captureProfile);
                     await Run(colmap, fallbackArgs, workspace, token, "POOLED", blockNumber, "pooled_mapper_fallback", progress);
                 }
-                mapperStopwatch.Stop();
-
                 static string? FindPooledSparseModel(string root) =>
                     Directory.Exists(root)
                         ? Directory.GetDirectories(root)
@@ -1055,6 +1053,7 @@ public static partial class Hce600BlockStitchEngine
                     throw new InvalidOperationException("COLMAP pose_prior_mapper и обычный mapper не сформировали sparse-модель pooled-блока.");
                 if (preferFallback || priorModel is null)
                     mapperCommand = "mapper_fallback";
+                mapperStopwatch.Stop();
                 report.Add($"  Mapper selection: pose_prior={priorRegisteredImages}/{keys.Length}; ordinary={fallbackRegisteredImages}/{keys.Length}; selected={(preferFallback || priorModel is null ? "ordinary mapper" : "pose_prior_mapper")}.");
 
                 // COLMAP mapper may leave usable frames unregistered in the initial model.
@@ -1086,7 +1085,6 @@ public static partial class Hce600BlockStitchEngine
                 }
 
                 int registeredImages = Hce600SelectedBlockRunner.CountRegisteredImagesInModel(selectedModel);
-                int minimumRegisteredImages = Hce600BlockStitchEngine.MinimumPooledRegisteredImages(keys.Length);
                 bool sparseRegistrationAccepted = Hce600BlockStitchEngine.IsPooledSparseModelUsable(registeredImages, keys.Length);
                 SparseModelReprojectionQuality? reprojectionQuality = null;
                 string? reprojectionQualityWarning = null;
