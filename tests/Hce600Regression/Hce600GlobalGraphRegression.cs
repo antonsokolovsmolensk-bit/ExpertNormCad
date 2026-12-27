@@ -662,10 +662,10 @@ CREATE TABLE descriptors(image_id INTEGER PRIMARY KEY, rows INTEGER NOT NULL);";
         var inspected = Hce600PooledResumeInspection.Inspect(outputRoot);
         var smallItem = inspected.Queue.Blocks.Single(x => x.Key == small.Key);
         var runningItem = inspected.Queue.Blocks.Single(x => x.Key == running.Key);
-        Require(smallItem.ResumeGuardLabel == "[ПРОПУЩЕН <6 КАДРОВ]" &&
+        Require(smallItem.DisplayStatus == "[Пропущен <6 кадров]" &&
             smallItem.PrimaryFrameCount == 5 && smallItem.ContextFrameCount == 0,
             "Pooled inspection UI must show the explicit skipped-under-six status and Primary/Context counts.");
-        Require(runningItem.ResumeGuardLabel == "[В РАБОТЕ]" &&
+        Require(runningItem.DisplayStatus == "[В работе]" &&
             runningItem.PrimaryFrameCount == 6 && runningItem.ContextFrameCount == 2 &&
             runningItem.ImagePaths.Count == 8,
             "Pooled inspection UI must expose the running status and the complete Primary/Context frame inventory.");
