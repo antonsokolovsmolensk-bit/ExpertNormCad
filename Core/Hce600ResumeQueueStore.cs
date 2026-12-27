@@ -79,6 +79,10 @@ namespace ExpertNormCAD.Core
         [JsonIgnore]
         public string PlannerParameters { get; set; } = string.Empty;
         [JsonIgnore]
+        public string PrimaryFrameKeys { get; set; } = string.Empty;
+        [JsonIgnore]
+        public string ContextFrameKeys { get; set; } = string.Empty;
+        [JsonIgnore]
         public string ResumeGuardLabel { get; set; } = "[ОЖИДАЕТ]";
         [JsonIgnore]
         public string ResumeGuardReason { get; set; } = string.Empty;
