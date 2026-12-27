@@ -14,7 +14,8 @@ namespace ExpertNormCAD.Core;
 /// </summary>
 public static class Hce600PooledOverviewLayer
 {
-    public const string LayerName = "ОБЗОРНЫЙ_ФОН_НЕ_ДЛЯ_РАСЧЁТА";
+    public const string LayerName = "OVERVIEW_ONLY";
+    public const string DisplayLabel = "Только для обзорности";
     public const double EngineeringHorizontalRmsToleranceMeters = 0.10;
     public const double EngineeringVerticalRmsToleranceMeters = 0.10;
 
@@ -32,7 +33,7 @@ public static class Hce600PooledOverviewLayer
         if (!File.Exists(sourcePly)) throw new FileNotFoundException("Overview source PLY is missing.", sourcePly);
         string directory = Path.Combine(Path.GetFullPath(pooledResultsRoot), "OVERVIEW");
         Directory.CreateDirectory(directory);
-        string target = Path.Combine(directory, $"block_{blockNumber:D4}_OVERVIEW.ply");
+        string target = Path.Combine(directory, $"block_{blockNumber:D4}_OVERVIEW_ONLY_ТОЛЬКО_ДЛЯ_ОБЗОРНОСТИ.ply");
         string temporary = target + ".tmp";
         File.Copy(sourcePly, temporary, overwrite: true);
         File.Move(temporary, target, overwrite: true);
@@ -40,6 +41,7 @@ public static class Hce600PooledOverviewLayer
         {
             schemaVersion = 1,
             layerName = LayerName,
+            displayLabel = DisplayLabel,
             blockKey,
             pointCloudPath = target,
             sourcePlyPath = Path.GetFullPath(sourcePly),
@@ -70,7 +72,7 @@ public static class Hce600PooledOverviewLayer
 
         string combined = Path.Combine(overviewDirectory, "HCE600_OVERVIEW_BACKGROUND.ply");
         string metadataPath = Path.ChangeExtension(combined, ".json");
-        var entries = Directory.GetFiles(overviewDirectory, "block_*_OVERVIEW.json")
+        var entries = Directory.GetFiles(overviewDirectory, "block_*_OVERVIEW_ONLY_ТОЛЬКО_ДЛЯ_ОБЗОРНОСТИ.json")
             .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
             .Select(path =>
             {
@@ -112,7 +114,7 @@ public static class Hce600PooledOverviewLayer
             {
                 writer.WriteLine("ply");
                 writer.WriteLine("format ascii 1.0");
-                writer.WriteLine("comment HCE600 overview-only background; excluded from engineering DTM");
+                writer.WriteLine("comment Только для обзорности; excluded from engineering geodesy and DTM");
                 writer.WriteLine("element vertex " + total.ToString(CultureInfo.InvariantCulture));
                 writer.WriteLine("property double x");
                 writer.WriteLine("property double y");
@@ -132,11 +134,12 @@ public static class Hce600PooledOverviewLayer
             {
                 schemaVersion = 1,
                 layerName = LayerName,
+                displayLabel = DisplayLabel,
                 coordinateStatus = entries[0].Status,
                 pointCount = total,
                 sourcePlyFiles = entries.Select(x => Path.GetFullPath(x.Ply)).ToArray(),
                 engineeringDtmEligible = false,
-                note = "Combined overview-only background. Never use as engineering DTM input.",
+                note = "Только для обзорности. Never use as engineering geodesy or DTM input.",
                 createdUtc = DateTime.UtcNow
             };
             File.WriteAllText(metadataPath, JsonSerializer.Serialize(metadata,
