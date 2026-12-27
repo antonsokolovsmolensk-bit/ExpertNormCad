@@ -10357,3 +10357,11 @@ Resume: источник COLMAP должен оставаться read-only; д�
 - Preserve all three existing block workspaces and database.db files under ...\_PROCESS_QUEUE\POOLED_BLOCKS\... . Resume must reuse their complete SIFT inventories and existing raw/verified matches; no fresh Global Graph snapshot may overwrite these DBs.
 - Remaining implementation requirement for the next control package: expose all pooled BuildBlockAssignments results in a visible interactive list with BlockKey, Primary/Context counts, type/purpose, live status («Ожидает», «В работе», «Готово», «Пропущен <6 кадров», «Ошибка»), and selected-block details (frames, planning parameters, workspace, outputs/errors). Selected-block actions must use the existing selected-block runner/Resume Guard and must never rebuild the Global Graph or overwrite a reusable block DB.
 - All work remains on feature/3d-cloud-pooled-recovery-20261223; stable main / v1.10.56 are not to be modified.
+
+### Pooled Global Graph — проверка и продолжение отмеченных блоков (27.12.2026)
+- В окне HCE600 используется секция «ПРОВЕРКА И ПРОДОЛЖЕНИЕ ОБРАБОТКИ ОТМЕЧЕННЫХ БЛОКОВ»: read-only проверка манифеста и артефактов, список всех pooled-блоков, отметка отдельных блоков/выбор всех, продолжение только отмеченных через RunPooledAsync(resumeOnly:true, selectedPooledBlockKeys).
+- В списке выводятся BlockKey, тип (основной/связующий context-only), количества Primary и Context, параметры яруса/сектора/ячейки и состояние: «Ожидает», «В работе», «Готово», «Пропущен <6 кадров», «Ошибка».
+- Для выбранного блока показываются fingerprint-состояние, путь workspace, наличие database.db/sparse/undistorted/scene.mvs/dense.ply/georeference QA и сохранённая ошибка.
+- Инспекция разрешает актуальный workspace через ResolvePooledBlockWorkspacePath, включая версионированные каталоги _RUN_...; не подменяет новый запуск старой папкой и не открывает артефакты на запись.
+- Добавлена регрессия для Primary/Context, статусов, данных выходов и обнаружения последнего _RUN_ workspace. Windows CI обязателен до контрольной публикации.
+- Безопасность Resume: используется сохранённый Global Graph и manifest; selected keys ограничивают обработку; уже существующие SIFT/database и matching повторно не строятся, Global Graph не пересобирается.
