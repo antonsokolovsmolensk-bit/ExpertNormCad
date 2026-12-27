@@ -1264,6 +1264,9 @@ public static partial class Hce600BlockStitchEngine
                             new System.Text.Json.JsonSerializerOptions { WriteIndented = true }),
                         new UTF8Encoding(false));
                     report.Add($"  sparse_openmvs_filtered integrity: valid={integrity.IsValid}; cameras={integrity.FilteredCameraCount}/{integrity.FullCameraCount}; largest component={integrity.LargestComponentCameras} ({integrity.LargestComponentShare:P1}); isolated={integrity.IsolatedCameras}; coverage={integrity.CoverageRatio:P1}; observations={integrity.TrackObservations}; QA={integrityPath}.");
+                    int expectedFilteredCameras = residualReport.RegisteredCameras - residualReport.ExclusionCandidates;
+                    if (integrity.FilteredCameraCount != expectedFilteredCameras)
+                        throw new InvalidDataException($"COLMAP image_deleter removed {integrity.FullCameraCount - integrity.FilteredCameraCount} cameras, but RTK report selected {residualReport.ExclusionCandidates}; filtered model was rejected and OpenMVS will not run.");
                     if (!integrity.IsValid)
                         throw new InvalidDataException("RTK-фильтрация нарушила целостность sparse-модели; OpenMVS остановлен. Полная sparse_aligned_full и отчёты сохранены. " + string.Join("; ", integrity.Failures));
                     selectedModel = filteredModel;

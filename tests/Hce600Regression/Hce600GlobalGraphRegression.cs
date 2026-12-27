@@ -15,6 +15,7 @@ public static class Hce600GlobalGraphRegression
     {
         TestSqliteBackupWithUnicodePathAndMissingDestinationDirectory(root);
         TestCompletedPooledBlockDatabaseCleanup(root);
+        TestPooledRtkResidualClassificationAndSparseIntegrity(root);
         Require(Hce600LaptopComputePolicy.ClampColmapThreads(8) == 6 &&
             Hce600LaptopComputePolicy.ClampColmapThreads(12) == 6,
             "Laptop Safe must cap COLMAP worker threads at six even when callers request more.");
@@ -1404,6 +1405,95 @@ CREATE TABLE descriptors(image_id INTEGER PRIMARY KEY, rows INTEGER NOT NULL);";
             outputRoot, retainedWorkspace, missingPly);
         Require(File.Exists(retainedDb),
             "An incomplete block without a verified scene_dense_georef.ply must retain its database for Resume.");
+    }
+
+    private static void TestPooledRtkResidualClassificationAndSparseIntegrity(string root)
+    {
+        Require(Hce600PooledSparseModelQa.ClassifyResidual(0.5) == "ACCEPT" &&
+            Hce600PooledSparseModelQa.ClassifyResidual(0.500001) == "WARN_KEEP" &&
+            Hce600PooledSparseModelQa.ClassifyResidual(1.0) == "WARN_KEEP" &&
+            Hce600PooledSparseModelQa.ClassifyResidual(1.000001) == "EXCLUDE_CANDIDATE",
+            "RTK residual thresholds must accept <=0.5 m, warn/keep 0.5-1.0 m, and only mark >1.0 m as an exclusion candidate.");
+
+        string sourceImage = Path.Combine(root, "pooled-rtk-residual-frame.jpg");
+        File.WriteAllBytes(sourceImage, new byte[] { 1, 2, 3 });
+        var frame = new Hce600PooledBlockPlanner.Frame(
+            "rtk-test-task", "frame.jpg", sourceImage, "base", "shift",
+            10, 20, 30, 0);
+        var frameNamespace = Hce600PooledFrameNamespace.Create(new[] { frame });
+        string frameKey = Hce600PooledBlockPlanner.FrameKey(frame);
+        string colmapName = frameNamespace.Bindings.Single().ColmapImageName;
+        var outlierControl = new Dictionary<string, Hce600PooledFrameNamespace.LocalControl>(
+            StringComparer.OrdinalIgnoreCase)
+        {
+            [frameKey] = new Hce600PooledFrameNamespace.LocalControl(
+                frameKey, 10, 20, 30, 0, 1)
+        };
+        var outlier = Hce600PooledSparseModelQa.BuildResidualReport(
+            new[] { new Hce600ColmapCameraCenter(colmapName, 12, 20, 30) },
+            frameNamespace, outlierControl);
+        Require(outlier.ExclusionCandidates == 1 &&
+            outlier.Rows.Single().Status == "EXCLUDE_CANDIDATE",
+            "A camera with a 2 m RTK residual must be reported as an exclusion candidate.");
+        var noRtk = Hce600PooledSparseModelQa.BuildResidualReport(
+            new[] { new Hce600ColmapCameraCenter(colmapName, 12, 20, 30) },
+            frameNamespace,
+            new Dictionary<string, Hce600PooledFrameNamespace.LocalControl>());
+        Require(noRtk.WithoutRtk == 1 && !noRtk.Rows.Single().ExcludeCandidate &&
+            noRtk.Rows.Single().Status == "NO_RTK_KEEP",
+            "A camera without RTK control must remain in the OpenMVS model.");
+
+        string reportRoot = Path.Combine(root, "pooled-rtk-residual-regression");
+        string csv = Path.Combine(reportRoot, "rtk_camera_residuals.csv");
+        string json = Path.Combine(reportRoot, "rtk_camera_residuals.json");
+        string removeList = Path.Combine(reportRoot, "remove-images.txt");
+        Hce600PooledSparseModelQa.WriteResidualReports(outlier, csv, json, removeList);
+        Require(File.Exists(csv) && File.Exists(json) &&
+            File.ReadAllLines(removeList).SequenceEqual(new[] { colmapName }),
+            "RTK report writer must create CSV/JSON and list only >1.0 m cameras for image_deleter.");
+
+        string sourceModel = Path.Combine(root, "pooled-rtk-source-model");
+        Directory.CreateDirectory(sourceModel);
+        foreach (string file in new[] { "cameras.bin", "images.bin", "points3D.bin" })
+            File.WriteAllBytes(Path.Combine(sourceModel, file), new byte[] { 1, 2, 3, 4, 5 });
+        string references = Path.Combine(root, "pooled-rtk-reference-images.txt");
+        File.WriteAllText(references, "frame.jpg 10 20 30\n");
+        var sourceSnapshots = Directory.GetFiles(sourceModel)
+            .ToDictionary(path => path, File.ReadAllBytes);
+        string sourceSignature = Hce600PooledSparseModelQa.ComputeAlignmentInputSignature(sourceModel, references);
+        Require(sourceSignature.Length == 64 && sourceSnapshots.All(pair =>
+                pair.Value.SequenceEqual(File.ReadAllBytes(pair.Key))),
+            "RTK QA/signature calculation must read, not mutate, the source sparse model files.");
+
+        string fullImages = Path.Combine(reportRoot, "full-images.txt");
+        string fullPoints = Path.Combine(reportRoot, "full-points3D.txt");
+        string filteredImages = Path.Combine(reportRoot, "filtered-images.txt");
+        string filteredPoints = Path.Combine(reportRoot, "filtered-points3D.txt");
+        var imageLines = new List<string>();
+        for (int i = 1; i <= 6; i++)
+        {
+            imageLines.Add($"{i} 1 0 0 0 {-i} 0 0 1 image{i}.jpg");
+            imageLines.Add(string.Empty); // COLMAP 2D observations row
+        }
+        File.WriteAllLines(fullImages, imageLines);
+        File.WriteAllLines(fullPoints, Enumerable.Range(1, 5).Select(i =>
+            $"{i} 0 0 0 255 255 255 0 {i} 0 {i + 1} 0"));
+        File.Copy(fullImages, filteredImages, overwrite: true);
+        File.Copy(fullPoints, filteredPoints, overwrite: true);
+        var intact = Hce600PooledSparseModelQa.EvaluateFilteredModel(
+            fullImages, fullPoints, filteredImages, filteredPoints);
+        Require(intact.IsValid && intact.FilteredCameraCount == 6 &&
+            intact.LargestComponentShare == 1.0 && intact.CoverageRatio == 1.0,
+            "An unchanged connected sparse model with valid tracks and full spatial coverage must pass integrity QA.");
+
+        File.WriteAllLines(filteredImages, imageLines.Take(10));
+        File.WriteAllLines(filteredPoints, Enumerable.Range(1, 4).Select(i =>
+            $"{i} 0 0 0 255 255 255 0 {i} 0 {i + 1} 0"));
+        var broken = Hce600PooledSparseModelQa.EvaluateFilteredModel(
+            fullImages, fullPoints, filteredImages, filteredPoints);
+        Require(!broken.IsValid && broken.FilteredCameraCount == 5 &&
+            broken.Failures.Any(x => x.Contains("registered cameras", StringComparison.Ordinal)),
+            "A filtered sparse model below the minimum camera count must be rejected before OpenMVS.");
     }
 
     private static void Require(bool condition, string message)
