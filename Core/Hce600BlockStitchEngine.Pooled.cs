@@ -682,6 +682,7 @@ public static partial class Hce600BlockStitchEngine
             }
             bool selectedSavedResume = deferFilterToSavedBlock && selectedKeys!.Contains(blockPlan.Key);
             bool reuseExistingBlockDatabase = false;
+            bool reuseSavedSparseMapper = false;
             if (selectedSavedResume)
             {
                 bool hasDenseArtifact = File.Exists(existingDenseArtifact) && new FileInfo(existingDenseArtifact).Length >= 128;
@@ -689,6 +690,11 @@ public static partial class Hce600BlockStitchEngine
                     File.Exists(Path.Combine(d, "images.bin")) &&
                     File.Exists(Path.Combine(d, "cameras.bin")) &&
                     File.Exists(Path.Combine(d, "points3D.bin")));
+                string savedMapperModel = Path.Combine(workspace, "sparse_mapper", "0");
+                bool hasReusableMapperModel =
+                    File.Exists(Path.Combine(savedMapperModel, "images.bin")) &&
+                    File.Exists(Path.Combine(savedMapperModel, "cameras.bin")) &&
+                    File.Exists(Path.Combine(savedMapperModel, "points3D.bin"));
                 bool hasOpenMvsScene = File.Exists(Path.Combine(openMvsOutput, "scene.mvs"));
                 string[] expectedBlockImageNames = blockNamespace.Bindings
                     .Select(binding => binding.ColmapImageName).ToArray();
@@ -697,7 +703,14 @@ public static partial class Hce600BlockStitchEngine
                 // Keep a saved block DB when it still contains the complete image/SIFT inventory.
                 // Replacing it with a fresh Global Graph snapshot would discard exhaustive raw
                 // matches already computed by matches_importer before an interrupted/failed block.
-                if (hasReusableBlockDatabase && !hasDenseArtifact && !hasSparseModel && !hasOpenMvsScene)
+                if (hasReusableBlockDatabase && hasReusableMapperModel && !hasDenseArtifact && !hasOpenMvsScene)
+                {
+                    reuseExistingBlockDatabase = true;
+                    reuseSavedSparseMapper = true;
+                    report.Add("  Resume: valid database.db and sparse_mapper/0 found; matching and mapper are skipped. Continue directly with model_aligner (Sim3), RTK QA/filtering and OpenMVS.");
+                    progress?.Report($"POOLED {blockNumber}: reusable sparse_mapper/0 and block database found; skipping matching and mapper."); 
+                }
+                else if (hasReusableBlockDatabase && !hasDenseArtifact && !hasSparseModel && !hasOpenMvsScene)
                 {
                     reuseExistingBlockDatabase = true;
                     report.Add("  Resume: existing block database.db retained; all staged images have SIFT keypoints/descriptors. Existing raw/verified pairs will be reused.");
@@ -907,163 +920,175 @@ public static partial class Hce600BlockStitchEngine
                 if (useOpenClPreprocessing)
                     throw new InvalidOperationException("OpenCL image preprocessing cannot be combined with reusing Global Graph SIFT descriptors and verified geometry. Disable preprocessing to preserve feature-index identity.");
 
-                StartStage(2);
-                var allValidTaskNames = intake.Frames.Select(x => x.TaskName)
-                    .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-                var virtualToStagedNames = blockNamespace.Bindings.ToDictionary(
-                    binding => Hce600GlobalGraphPreflight.BuildVirtualImageName(
-                        binding.TaskName, binding.RelativePath, allValidTaskNames),
-                    binding => binding.ColmapImageName, StringComparer.Ordinal);
-                if (reuseExistingBlockDatabase)
+                string? model = null;
+                if (reuseSavedSparseMapper)
                 {
+                    model = savedMapperModel;
+                    report.Add("  Resume: sparse_mapper/0 reused without feature matching, matches_importer or mapper.");
                     stageSkipped?.Invoke(2);
-                    report.Add("  Block DB resume: existing SQLite database retained; global SIFT descriptors, raw matches and verified geometry are reused without a new snapshot.");
-                    progress?.Report($"POOLED {blockNumber}: reusing saved block database.db; no Global Graph snapshot overwrite.");
-                }
-                else
-                {
-                    var blockDatabaseSnapshot = Hce600GlobalGraphPreflight.CreateBlockDatabaseFromGlobalGraphSnapshot(
-                        globalGraphDatabasePath, database, virtualToStagedNames);
-                    stageSkipped?.Invoke(2);
-                    report.Add($"  Block DB snapshot: reused global SIFT for {blockDatabaseSnapshot.ImageCount} images; existing two_view_geometries={blockDatabaseSnapshot.ExistingVerifiedPairs:N0}; raw matches={blockDatabaseSnapshot.ExistingRawMatchPairs:N0}. No per-block feature extraction.");
-                    progress?.Report($"POOLED {blockNumber}: SQLite Backup API snapshot reused {blockDatabaseSnapshot.ExistingVerifiedPairs:N0} verified global pairs for this block.");
-                }
-
-                // Apply the block-local E/N/H priors to the isolated database snapshot.
-                var stagedPoseImages = blockNamespace.GetStagedImagePaths(imageDir);
-                var posePriors = Hce600ColmapPosePriors.ApplyLocalPositionPriors(
-                    database, imageDir, stagedPoseImages,
-                    Path.Combine(workspace, "HCE600_POSE_PRIORS_REPORT.csv"),
-                    sidecarFilePath: posePriorSidecarPath);
-                report.Add($"  {posePriors.Summary} Report: {posePriors.ReportPath}");
-                progress?.Report($"POOLED {blockNumber}: {posePriors.Summary}");
-                if (!posePriors.Usable)
-                    throw new InvalidDataException("Pooled pose-prior mapper requires at least three unambiguous E/N/H priors from posFile_NE.txt. " + posePriors.Summary);
-
-                // Dense all-to-all within Primary + Context. Existing verified pairs from
-                // the Global Graph snapshot are retained; only missing geometry pairs are
-                // sent to COLMAP, which reuses the already stored SIFT descriptors.
-                var matcherStopwatch = Stopwatch.StartNew();
-                string pooledMatchList = Path.Combine(workspace, "pooled_exhaustive_missing_pairs.txt");
-                var pooledPairList = Hce600GlobalGraphPreflight.WriteMissingBlockPairsList(
-                    database, pooledMatchList, token);
-                report.Add($"  Exhaustive block matching: images={pooledPairList.ImageCount}; possiblePairs={pooledPairList.TotalPossiblePairs:N0}; reusedVerified={pooledPairList.ExistingVerifiedPairs:N0}; missingPairs={pooledPairList.MissingPairIds.Count:N0}; batches={pooledPairList.BatchFiles.Count:N0}.");
-                progress?.Report($"POOLED {blockNumber}: exhaustive intra-block matching; existing geometry reused={pooledPairList.ExistingVerifiedPairs:N0}; missing pairs={pooledPairList.MissingPairIds.Count:N0}.");
-                if (pooledPairList.MissingPairIds.Count > 0)
-                {
-                    if (pooledPairList.BatchFiles.Count == 0)
-                        throw new InvalidDataException("Exhaustive block matcher found missing pairs but produced no bounded batch files.");
-                    StartStage(3);
-                    for (int batchIndex = 0; batchIndex < pooledPairList.BatchFiles.Count; batchIndex++)
-                    {
-                        token.ThrowIfCancellationRequested();
-                        string batchPath = pooledPairList.BatchFiles[batchIndex];
-                        await Run(colmap, new[]
-                        {
-                            "matches_importer", "--database_path", database,
-                            "--match_list_path", batchPath, "--match_type", "pairs",
-                            "--FeatureMatching.use_gpu", "0",
-                            "--FeatureMatching.max_num_matches", "8192",
-                            "--FeatureMatching.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture),
-                            "--TwoViewGeometry.max_error", "4",
-                            "--TwoViewGeometry.min_num_inliers", "15",
-                            "--TwoViewGeometry.min_inlier_ratio", "0.25",
-                            "--TwoViewGeometry.confidence", "0.999",
-                            "--TwoViewGeometry.max_num_trials", "10000"
-                        }, workspace, token, "POOLED", blockNumber,
-                            $"pooled_exhaustive_missing_pairs_importer_{batchIndex + 1:D4}", progress);
-                        progress?.Report($"POOLED {blockNumber}: exhaustive matching batch {batchIndex + 1}/{pooledPairList.BatchFiles.Count} completed.");
-                    }
-                    int ransacRejectedRawPairs = CountPooledRansacRejectedRawPairs(
-                        database, pooledPairList.MissingPairIds);
-                    report.Add($"  RANSAC rejected raw pairs={ransacRejectedRawPairs:N0}; raw matches exist but COLMAP did not create an accepted two_view_geometries row at min_num_inliers=15. This is non-fatal and does not block Mapper.");
-                    if (ransacRejectedRawPairs > 0)
-                        progress?.Report($"POOLED {blockNumber}: RANSAC rejected raw pairs={ransacRejectedRawPairs:N0}; continuing to COLMAP Mapper.");
-                }
-                else
-                {
-                    report.Add("  Exhaustive block matching skipped: all intra-block pairs already have verified geometry.");
                     stageSkipped?.Invoke(3);
+                    stageSkipped?.Invoke(4);
                 }
-                matcherStopwatch.Stop();
-
-                StartStage(4);
-                // Keep both reconstruction attempts isolated. A successful process exit is
-                // not proof of a usable model: COLMAP can return ExitCode=0 after registering
-                // only the initial pair. Preserve that model for diagnostics and run the
-                // ordinary mapper against the same saved database/matches when it under-registers.
-                string priorSparse = Path.Combine(workspace, "sparse_mapper");
-                string fallbackSparse = Path.Combine(workspace, "sparse_mapper_fallback");
-                foreach (string mapperOutput in new[] { priorSparse, fallbackSparse })
+                else
                 {
-                    if (Directory.Exists(mapperOutput))
-                        Hce600BlockFileMutation.ExecuteWithAttributeResetRetry(
-                            () => Directory.Delete(mapperOutput, recursive: true), mapperOutput);
-                    Directory.CreateDirectory(mapperOutput);
+                    StartStage(2);
+                    var allValidTaskNames = intake.Frames.Select(x => x.TaskName)
+                        .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                    var virtualToStagedNames = blockNamespace.Bindings.ToDictionary(
+                        binding => Hce600GlobalGraphPreflight.BuildVirtualImageName(
+                            binding.TaskName, binding.RelativePath, allValidTaskNames),
+                        binding => binding.ColmapImageName, StringComparer.Ordinal);
+                    if (reuseExistingBlockDatabase)
+                    {
+                        stageSkipped?.Invoke(2);
+                        report.Add("  Block DB resume: existing SQLite database retained; global SIFT descriptors, raw matches and verified geometry are reused without a new snapshot.");
+                        progress?.Report($"POOLED {blockNumber}: reusing saved block database.db; no Global Graph snapshot overwrite.");
+                    }
+                    else
+                    {
+                        var blockDatabaseSnapshot = Hce600GlobalGraphPreflight.CreateBlockDatabaseFromGlobalGraphSnapshot(
+                            globalGraphDatabasePath, database, virtualToStagedNames);
+                        stageSkipped?.Invoke(2);
+                        report.Add($"  Block DB snapshot: reused global SIFT for {blockDatabaseSnapshot.ImageCount} images; existing two_view_geometries={blockDatabaseSnapshot.ExistingVerifiedPairs:N0}; raw matches={blockDatabaseSnapshot.ExistingRawMatchPairs:N0}. No per-block feature extraction.");
+                        progress?.Report($"POOLED {blockNumber}: SQLite Backup API snapshot reused {blockDatabaseSnapshot.ExistingVerifiedPairs:N0} verified global pairs for this block.");
+                    }
+    
+                    // Apply the block-local E/N/H priors to the isolated database snapshot.
+                    var stagedPoseImages = blockNamespace.GetStagedImagePaths(imageDir);
+                    var posePriors = Hce600ColmapPosePriors.ApplyLocalPositionPriors(
+                        database, imageDir, stagedPoseImages,
+                        Path.Combine(workspace, "HCE600_POSE_PRIORS_REPORT.csv"),
+                        sidecarFilePath: posePriorSidecarPath);
+                    report.Add($"  {posePriors.Summary} Report: {posePriors.ReportPath}");
+                    progress?.Report($"POOLED {blockNumber}: {posePriors.Summary}");
+                    if (!posePriors.Usable)
+                        throw new InvalidDataException("Pooled pose-prior mapper requires at least three unambiguous E/N/H priors from posFile_NE.txt. " + posePriors.Summary);
+    
+                    // Dense all-to-all within Primary + Context. Existing verified pairs from
+                    // the Global Graph snapshot are retained; only missing geometry pairs are
+                    // sent to COLMAP, which reuses the already stored SIFT descriptors.
+                    var matcherStopwatch = Stopwatch.StartNew();
+                    string pooledMatchList = Path.Combine(workspace, "pooled_exhaustive_missing_pairs.txt");
+                    var pooledPairList = Hce600GlobalGraphPreflight.WriteMissingBlockPairsList(
+                        database, pooledMatchList, token);
+                    report.Add($"  Exhaustive block matching: images={pooledPairList.ImageCount}; possiblePairs={pooledPairList.TotalPossiblePairs:N0}; reusedVerified={pooledPairList.ExistingVerifiedPairs:N0}; missingPairs={pooledPairList.MissingPairIds.Count:N0}; batches={pooledPairList.BatchFiles.Count:N0}.");
+                    progress?.Report($"POOLED {blockNumber}: exhaustive intra-block matching; existing geometry reused={pooledPairList.ExistingVerifiedPairs:N0}; missing pairs={pooledPairList.MissingPairIds.Count:N0}.");
+                    if (pooledPairList.MissingPairIds.Count > 0)
+                    {
+                        if (pooledPairList.BatchFiles.Count == 0)
+                            throw new InvalidDataException("Exhaustive block matcher found missing pairs but produced no bounded batch files.");
+                        StartStage(3);
+                        for (int batchIndex = 0; batchIndex < pooledPairList.BatchFiles.Count; batchIndex++)
+                        {
+                            token.ThrowIfCancellationRequested();
+                            string batchPath = pooledPairList.BatchFiles[batchIndex];
+                            await Run(colmap, new[]
+                            {
+                                "matches_importer", "--database_path", database,
+                                "--match_list_path", batchPath, "--match_type", "pairs",
+                                "--FeatureMatching.use_gpu", "0",
+                                "--FeatureMatching.max_num_matches", "8192",
+                                "--FeatureMatching.num_threads", Math.Max(1, threads).ToString(CultureInfo.InvariantCulture),
+                                "--TwoViewGeometry.max_error", "4",
+                                "--TwoViewGeometry.min_num_inliers", "15",
+                                "--TwoViewGeometry.min_inlier_ratio", "0.25",
+                                "--TwoViewGeometry.confidence", "0.999",
+                                "--TwoViewGeometry.max_num_trials", "10000"
+                            }, workspace, token, "POOLED", blockNumber,
+                                $"pooled_exhaustive_missing_pairs_importer_{batchIndex + 1:D4}", progress);
+                            progress?.Report($"POOLED {blockNumber}: exhaustive matching batch {batchIndex + 1}/{pooledPairList.BatchFiles.Count} completed.");
+                        }
+                        int ransacRejectedRawPairs = CountPooledRansacRejectedRawPairs(
+                            database, pooledPairList.MissingPairIds);
+                        report.Add($"  RANSAC rejected raw pairs={ransacRejectedRawPairs:N0}; raw matches exist but COLMAP did not create an accepted two_view_geometries row at min_num_inliers=15. This is non-fatal and does not block Mapper.");
+                        if (ransacRejectedRawPairs > 0)
+                            progress?.Report($"POOLED {blockNumber}: RANSAC rejected raw pairs={ransacRejectedRawPairs:N0}; continuing to COLMAP Mapper.");
+                    }
+                    else
+                    {
+                        report.Add("  Exhaustive block matching skipped: all intra-block pairs already have verified geometry.");
+                        stageSkipped?.Invoke(3);
+                    }
+                    matcherStopwatch.Stop();
+    
+                    StartStage(4);
+                    // Keep both reconstruction attempts isolated. A successful process exit is
+                    // not proof of a usable model: COLMAP can return ExitCode=0 after registering
+                    // only the initial pair. Preserve that model for diagnostics and run the
+                    // ordinary mapper against the same saved database/matches when it under-registers.
+                    string priorSparse = Path.Combine(workspace, "sparse_mapper");
+                    string fallbackSparse = Path.Combine(workspace, "sparse_mapper_fallback");
+                    foreach (string mapperOutput in new[] { priorSparse, fallbackSparse })
+                    {
+                        if (Directory.Exists(mapperOutput))
+                            Hce600BlockFileMutation.ExecuteWithAttributeResetRetry(
+                                () => Directory.Delete(mapperOutput, recursive: true), mapperOutput);
+                        Directory.CreateDirectory(mapperOutput);
+                    }
+                    bool groundRelativeMapper = captureProfile == Hce600CaptureProfile.GroundHce600;
+                    var mapperArgs = BuildPooledPosePriorMappingArguments(database, imageDir, priorSparse, threads,
+                        captureProfile: captureProfile);
+                    string mapperCommand = groundRelativeMapper ? "mapper" : "pose_prior_mapper";
+                    bool fallbackAttempted = groundRelativeMapper;
+                    var mapperStopwatch = Stopwatch.StartNew();
+                    try
+                    {
+                        progress?.Report(groundRelativeMapper
+                            ? $"POOLED {blockNumber}: запускаю обычный COLMAP mapper в относительной системе; RTK-привязка будет выполнена после SfM."
+                            : $"POOLED {blockNumber}: запускаю COLMAP pose_prior_mapper для профиля UAV.");
+                        await Run(colmap, mapperArgs, workspace, token, "POOLED", blockNumber,
+                            groundRelativeMapper ? "pooled_mapper" : "pooled_pose_prior_mapper", progress);
+                    }
+                    catch (OperationCanceledException) { throw; }
+                    catch (Exception priorMapperError)
+                    {
+                        if (groundRelativeMapper) throw;
+                        fallbackAttempted = true;
+                        mapperCommand = "mapper_fallback_process_error";
+                        progress?.Report($"POOLED {blockNumber}: pose_prior_mapper завершился ошибкой; fallback на обычный mapper для этого блока: {priorMapperError.Message}");
+                        report.Add($"  pose_prior_mapper failed; ordinary mapper fallback: {priorMapperError.Message}");
+                        var fallbackArgs = BuildPooledPosePriorMappingArguments(database, imageDir, fallbackSparse, threads,
+                            usePosePriors: false, captureProfile: captureProfile);
+                        await Run(colmap, fallbackArgs, workspace, token, "POOLED", blockNumber, "pooled_mapper_fallback", progress);
+                    }
+                    static string? FindPooledSparseModel(string root) =>
+                        Directory.Exists(root)
+                            ? Directory.GetDirectories(root)
+                                .Where(d => File.Exists(Path.Combine(d, "images.bin")) &&
+                                    File.Exists(Path.Combine(d, "cameras.bin")) &&
+                                    File.Exists(Path.Combine(d, "points3D.bin")))
+                                .OrderByDescending(d => new FileInfo(Path.Combine(d, "images.bin")).Length)
+                                .FirstOrDefault()
+                            : null;
+    
+                    string? priorModel = FindPooledSparseModel(priorSparse);
+                    int priorRegisteredImages = priorModel is null ? 0 :
+                        Hce600SelectedBlockRunner.CountRegisteredImagesInModel(priorModel);
+                    int minimumRegisteredImages = Hce600BlockStitchEngine.MinimumPooledRegisteredImages(keys.Length);
+                    if (!groundRelativeMapper && !fallbackAttempted && Hce600BlockStitchEngine.ShouldRunPooledOrdinaryMapperFallback(
+                        priorRegisteredImages, minimumRegisteredImages))
+                    {
+                        fallbackAttempted = true;
+                        report.Add($"  pose_prior_mapper returned ExitCode=0 but registered only {priorRegisteredImages}/{keys.Length}; below minimum {minimumRegisteredImages}. Running ordinary mapper against the same database.db (no feature extraction or matching).");
+                        progress?.Report($"POOLED {blockNumber}: pose_prior_mapper зарегистрировал {priorRegisteredImages}/{keys.Length}; запускаю обычный COLMAP mapper на той же базе без повторного matching.");
+                        var fallbackArgs = BuildPooledPosePriorMappingArguments(database, imageDir, fallbackSparse, threads,
+                            usePosePriors: false, captureProfile: captureProfile);
+                        await Run(colmap, fallbackArgs, workspace, token, "POOLED", blockNumber, "pooled_mapper_fallback_low_registration", progress);
+                    }
+    
+                    string? fallbackModel = FindPooledSparseModel(fallbackSparse);
+                    int fallbackRegisteredImages = fallbackModel is null ? 0 :
+                        Hce600SelectedBlockRunner.CountRegisteredImagesInModel(fallbackModel);
+                    bool preferFallback = Hce600BlockStitchEngine.ShouldPreferPooledOrdinaryMapperFallback(
+                        priorRegisteredImages, fallbackRegisteredImages);
+                    model = preferFallback ? fallbackModel : priorModel;
+                    if (model is null)
+                        throw new InvalidOperationException("COLMAP pose_prior_mapper и обычный mapper не сформировали sparse-модель pooled-блока.");
+                    if (preferFallback || priorModel is null)
+                        mapperCommand = "mapper_fallback";
+                    mapperStopwatch.Stop();
+                    report.Add($"  Mapper selection: primary={priorRegisteredImages}/{keys.Length}; ordinaryFallback={fallbackRegisteredImages}/{keys.Length}; selected={(preferFallback || priorModel is null ? "ordinary mapper" : mapperCommand)}.");
                 }
-                bool groundRelativeMapper = captureProfile == Hce600CaptureProfile.GroundHce600;
-                var mapperArgs = BuildPooledPosePriorMappingArguments(database, imageDir, priorSparse, threads,
-                    captureProfile: captureProfile);
-                string mapperCommand = groundRelativeMapper ? "mapper" : "pose_prior_mapper";
-                bool fallbackAttempted = groundRelativeMapper;
-                var mapperStopwatch = Stopwatch.StartNew();
-                try
-                {
-                    progress?.Report(groundRelativeMapper
-                        ? $"POOLED {blockNumber}: запускаю обычный COLMAP mapper в относительной системе; RTK-привязка будет выполнена после SfM."
-                        : $"POOLED {blockNumber}: запускаю COLMAP pose_prior_mapper для профиля UAV.");
-                    await Run(colmap, mapperArgs, workspace, token, "POOLED", blockNumber,
-                        groundRelativeMapper ? "pooled_mapper" : "pooled_pose_prior_mapper", progress);
-                }
-                catch (OperationCanceledException) { throw; }
-                catch (Exception priorMapperError)
-                {
-                    if (groundRelativeMapper) throw;
-                    fallbackAttempted = true;
-                    mapperCommand = "mapper_fallback_process_error";
-                    progress?.Report($"POOLED {blockNumber}: pose_prior_mapper завершился ошибкой; fallback на обычный mapper для этого блока: {priorMapperError.Message}");
-                    report.Add($"  pose_prior_mapper failed; ordinary mapper fallback: {priorMapperError.Message}");
-                    var fallbackArgs = BuildPooledPosePriorMappingArguments(database, imageDir, fallbackSparse, threads,
-                        usePosePriors: false, captureProfile: captureProfile);
-                    await Run(colmap, fallbackArgs, workspace, token, "POOLED", blockNumber, "pooled_mapper_fallback", progress);
-                }
-                static string? FindPooledSparseModel(string root) =>
-                    Directory.Exists(root)
-                        ? Directory.GetDirectories(root)
-                            .Where(d => File.Exists(Path.Combine(d, "images.bin")) &&
-                                File.Exists(Path.Combine(d, "cameras.bin")) &&
-                                File.Exists(Path.Combine(d, "points3D.bin")))
-                            .OrderByDescending(d => new FileInfo(Path.Combine(d, "images.bin")).Length)
-                            .FirstOrDefault()
-                        : null;
-
-                string? priorModel = FindPooledSparseModel(priorSparse);
-                int priorRegisteredImages = priorModel is null ? 0 :
-                    Hce600SelectedBlockRunner.CountRegisteredImagesInModel(priorModel);
-                int minimumRegisteredImages = Hce600BlockStitchEngine.MinimumPooledRegisteredImages(keys.Length);
-                if (!groundRelativeMapper && !fallbackAttempted && Hce600BlockStitchEngine.ShouldRunPooledOrdinaryMapperFallback(
-                    priorRegisteredImages, minimumRegisteredImages))
-                {
-                    fallbackAttempted = true;
-                    report.Add($"  pose_prior_mapper returned ExitCode=0 but registered only {priorRegisteredImages}/{keys.Length}; below minimum {minimumRegisteredImages}. Running ordinary mapper against the same database.db (no feature extraction or matching).");
-                    progress?.Report($"POOLED {blockNumber}: pose_prior_mapper зарегистрировал {priorRegisteredImages}/{keys.Length}; запускаю обычный COLMAP mapper на той же базе без повторного matching.");
-                    var fallbackArgs = BuildPooledPosePriorMappingArguments(database, imageDir, fallbackSparse, threads,
-                        usePosePriors: false, captureProfile: captureProfile);
-                    await Run(colmap, fallbackArgs, workspace, token, "POOLED", blockNumber, "pooled_mapper_fallback_low_registration", progress);
-                }
-
-                string? fallbackModel = FindPooledSparseModel(fallbackSparse);
-                int fallbackRegisteredImages = fallbackModel is null ? 0 :
-                    Hce600SelectedBlockRunner.CountRegisteredImagesInModel(fallbackModel);
-                bool preferFallback = Hce600BlockStitchEngine.ShouldPreferPooledOrdinaryMapperFallback(
-                    priorRegisteredImages, fallbackRegisteredImages);
-                string? model = preferFallback ? fallbackModel : priorModel;
-                if (model is null)
-                    throw new InvalidOperationException("COLMAP pose_prior_mapper и обычный mapper не сформировали sparse-модель pooled-блока.");
-                if (preferFallback || priorModel is null)
-                    mapperCommand = "mapper_fallback";
-                mapperStopwatch.Stop();
-                report.Add($"  Mapper selection: primary={priorRegisteredImages}/{keys.Length}; ordinaryFallback={fallbackRegisteredImages}/{keys.Length}; selected={(preferFallback || priorModel is null ? "ordinary mapper" : mapperCommand)}.");
 
                 // COLMAP mapper may leave usable frames unregistered in the initial model.
                 // Expand registration against the already extracted features/matches before
@@ -1141,6 +1166,19 @@ public static partial class Hce600BlockStitchEngine
                 {
                     // Export the unaligned model only to obtain the exact registered image names.
                     string preAlignTxt = Path.Combine(workspace, "sparse_txt_pre_alignment");
+                    Directory.CreateDirectory(preAlignTxt);
+                    string mapperModelZero = Path.Combine(workspace, "sparse_mapper", "0");
+                    int mapperZeroRegistered = Directory.Exists(mapperModelZero)
+                        ? Hce600SelectedBlockRunner.CountRegisteredImagesInModel(mapperModelZero)
+                        : -1;
+                    int selectedRegistered = Hce600SelectedBlockRunner.CountRegisteredImagesInModel(selectedModel);
+                    // COLMAP 4.1.1 image_registrator can rewrite rig/frame metadata even when it
+                    // adds no cameras. In that case export the untouched mapper model instead.
+                    if (mapperZeroRegistered > 0 && selectedRegistered <= mapperZeroRegistered)
+                    {
+                        selectedModel = mapperModelZero;
+                        report.Add("  Pre-alignment export: image_registrator added no registered cameras; using untouched sparse_mapper/0.");
+                    }
                     await Run(colmap, new[]
                     {
                         "model_converter", "--input_path", selectedModel,
