@@ -2565,3 +2565,12 @@ Follow-up: successful legacy/base and versioned `<BlockId>_RUN_*` workspaces are
 - Reports show the exact confirmed axle count (including 5, not a collapsed 5+ display) and compact Russian vehicle categories. Manual edits refresh the interval/ПОС-АД summary and equivalent-intensity calculations.
 - Traffic keeps a project/object-local SQLite memory table of manually corrected vehicle crops, 64-bit visual fingerprints, category and exact axle count. The event frame/crop is captured automatically; changing category/axles in the journal marks the correction and stores the example without a separate file-copy/save operation. Passenger cars and motorcycles default to two axles. Confirmed examples can be reused only when visual fingerprint and aspect ratio match conservatively; ambiguous or weak matches do not override the detector. This is exemplar memory, not an online YOLOX weight update.
 - Regression coverage includes compact low-confidence truck refinement, exact axle display, memory persistence/matching and cross-class suppression. Exact-HEAD Windows CI remains required before control prerelease publication.
+
+## 27.12.2026 — pooled Resume / model_converter / единый Traffic prerelease
+
+- По полевому запуску Block 1 зафиксировано: mapper 439/475 (92,4%), средняя reprojection error 0,557 px; image_registrator не добавил камер; pre-alignment model_converter аварийно завершился 0xC0000409.
+- Внесены изменения в Resume: валидная локальная database.db + sparse_mapper/0 дают прямое продолжение с Sim3, без повторного matching/mapper. Исправлен выбор sparse-модели после image_registrator: использовать его выход только при реальном приросте числа зарегистрированных кадров.
+- Создаётся каталог pre-alignment TXT; добавлен C# reader имён камер из COLMAP images.bin на случай сбоя TXT-конвертера.
+- Подтверждено по исходному коду: RTK QA с порогами 0,5/1,0 м, immutable sparse_aligned_full, производная sparse_openmvs_filtered и безопасная очистка локальной DB после валидации геопривязанного PLY уже присутствуют. Общая _IMAGE_TASK_GRAPH/database.db исключена из удаления.
+- Traffic остаётся в этом же выпуске. Онлайн-журнал уже содержит время, интервал, Track ID, створ, направление, класс, уверенность, осность и ручную проверку; выбор строки возвращает видео на кадр и не отменяет анализ. Добавлена колонка детектора.
+- CI SHA 7597b797 прошёл, публикация была пропущена; последующие изменения запускают новый Windows CI. ZIP не публиковать до успешной проверки точного HEAD.
