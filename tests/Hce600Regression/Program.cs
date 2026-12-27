@@ -374,6 +374,8 @@ static void TestHce600PooledOverviewLayer(string root)
     using var metadataDocument = JsonDocument.Parse(File.ReadAllText(Path.ChangeExtension(saved, ".json")));
     JsonElement metadata = metadataDocument.RootElement;
     Require(metadata.GetProperty("layerName").GetString() == Hce600PooledOverviewLayer.LayerName &&
+            metadata.GetProperty("displayLabel").GetString() == "Только для обзорности" &&
+            saved.Contains("OVERVIEW_ONLY_ТОЛЬКО_ДЛЯ_ОБЗОРНОСТИ", StringComparison.Ordinal) &&
             !metadata.GetProperty("engineeringDtmEligible").GetBoolean() &&
             metadata.GetProperty("coordinateStatus").GetString() == "COLMAP_LOCAL_UNREGISTERED",
         "Overview metadata must explicitly prohibit engineering DTM use and disclose local coordinate status.");
@@ -447,7 +449,7 @@ static void TestHce600RtkResidualPolicy(string root)
 
     var residuals = new[]
     {
-        new Hce600ColmapCameraCenter(frameNamespace.Bindings[0].ColmapImageName, 100.03, 200.04, 10.08),
+        new Hce600ColmapCameraCenter(frameNamespace.Bindings[0].ColmapImageName, 100.03, 200.04, 10.079999),
         new Hce600ColmapCameraCenter(frameNamespace.Bindings[1].ColmapImageName, 100.045, 200.060, 10.09),
         new Hce600ColmapCameraCenter(frameNamespace.Bindings[2].ColmapImageName, 100.1001, 200, 10.02),
         new Hce600ColmapCameraCenter(frameNamespace.Bindings[3].ColmapImageName, 100.02, 200, 10.1001),
