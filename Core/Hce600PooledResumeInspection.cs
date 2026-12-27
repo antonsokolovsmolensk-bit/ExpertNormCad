@@ -73,17 +73,22 @@ public static class Hce600PooledResumeInspection
                 string.Equals(savedState?.Status, "FAILED", StringComparison.OrdinalIgnoreCase);
             int totalFrames = block.Primary.Count + block.Context.Count;
             string savedStatus = savedState?.Status ?? "PENDING";
-            string label = string.Equals(savedStatus, "RUNNING", StringComparison.OrdinalIgnoreCase) ? "[В РАБОТЕ]"
-                : totalFrames < 6 ? "[ПРОПУЩЕН <6 КАДРОВ]"
-                : needsReview ? "[ОШИБКА]"
-                : georef.IsReady || string.Equals(savedStatus, "COMPLETED", StringComparison.OrdinalIgnoreCase) ? "[ГОТОВО]"
-                : "[ОЖИДАЕТ]";
+            string displayStatus = string.Equals(savedStatus, "RUNNING", StringComparison.OrdinalIgnoreCase) ? "[В работе]"
+                : totalFrames < 6 ? "[Пропущен <6 кадров]"
+                : needsReview ? "[Ошибка]"
+                : georef.IsReady || string.Equals(savedStatus, "COMPLETED", StringComparison.OrdinalIgnoreCase) ? "[Готово]"
+                : "[Ожидает]";
+            // Keep the execution guard disposition separate from the human-readable queue status.
+            // NEEDS_REVIEW with an existing dense product must remain eligible for georeference recovery.
+            string resumeLabel = georef.IsReady ? "[ГОТОВ]" : hasDense || needsReview ? "[ДОПРИВЯЗКА]" : "[ПРОДОЛЖИТЬ]";
             string outputs = $"database.db={(hasDatabase ? database : "нет")}; sparse={(hasSparse ? sparse : hasSparseText ? sparseTxt : "нет")}; " +
                 $"undistorted={(hasColmapDense ? denseImages : "нет")}; scene.mvs={(hasScene ? scene : "нет")}; " +
                 $"dense.ply={(hasDense ? densePly : "нет")}; georef QA={(georef.IsReady ? "PASS" : "нет")}";
             string planner = $"Ярус H={block.HeightLayer}; yaw sector={block.YawSector}; cell E/N={block.CellE}/{block.CellN}; " +
                 $"CoordinateContext={block.CoordinateContext}; bridge/context-only={(block.IsBridge ? "да" : "нет")}.";
-            string status = label + " " + detail + outputs + (georef.IsReady ? $" Вершин: {georef.VertexCount:N0}." : " " + georef.Reason);
+            string status = displayStatus + " " + detail + outputs + (georef.IsReady ? $" Вершин: {georef.VertexCount:N0}." : " " + georef.Reason);
+            if (needsReview && hasDense)
+                status += " DENSE ГОТОВ — ДОПРИВЯЗКА: существующее плотное облако сохранено; требуется проверка/геопривязка.";
             var item = new Hce600QueueBlockState
             {
                 Key = block.Key,
@@ -98,10 +103,11 @@ public static class Hce600PooledResumeInspection
                 WorkspacePath = workspace,
                 OutputSummary = outputs,
                 PlannerParameters = planner,
+                DisplayStatus = displayStatus,
                 PrimaryFrameKeys = string.Join(Environment.NewLine, block.Primary),
                 ContextFrameKeys = string.Join(Environment.NewLine, block.Context),
                 ImagePaths = block.Primary.Concat(block.Context).ToList(),
-                ResumeGuardLabel = label,
+                ResumeGuardLabel = resumeLabel,
                 ResumeGuardReason = status + Environment.NewLine + planner + Environment.NewLine +
                     "Workspace: " + workspace + Environment.NewLine +
                     "Выходы: " + outputs + Environment.NewLine +
