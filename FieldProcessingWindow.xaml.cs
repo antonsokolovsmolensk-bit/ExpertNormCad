@@ -906,7 +906,8 @@ namespace ExpertNormCAD
                         "Выходы: " + detailBlock.OutputSummary + Environment.NewLine +
                         "PRIMARY (" + detailBlock.PrimaryFrameCount + "):" + Environment.NewLine + detailBlock.PrimaryFrameKeys + Environment.NewLine +
                         "CONTEXT (" + detailBlock.ContextFrameCount + "):" + Environment.NewLine + detailBlock.ContextFrameKeys + Environment.NewLine +
-                        (string.IsNullOrWhiteSpace(detailBlock.Error) ? detailBlock.ResumeGuardReason : "Ошибка: " + detailBlock.Error + Environment.NewLine + detailBlock.ResumeGuardReason);
+                        (string.IsNullOrWhiteSpace(detailBlock.Error) ? detailBlock.ResumeGuardReason :
+                            (detailBlock.DisplayStatus == "[Ошибка]" ? "Ошибка: " : "Примечание: ") + detailBlock.Error + Environment.NewLine + detailBlock.ResumeGuardReason);
                 else if (TxtPooledBlockDetails != null && !_resumeIsPooled)
                     TxtPooledBlockDetails.Text = "Для pooled-блоков здесь отображаются Primary/Context, параметры, workspace, выходы и ошибки.";
             }
