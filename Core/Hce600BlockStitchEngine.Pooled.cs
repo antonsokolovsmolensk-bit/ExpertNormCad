@@ -997,19 +997,24 @@ public static partial class Hce600BlockStitchEngine
                             () => Directory.Delete(mapperOutput, recursive: true), mapperOutput);
                     Directory.CreateDirectory(mapperOutput);
                 }
+                bool groundRelativeMapper = captureProfile == Hce600CaptureProfile.GroundHce600;
                 var mapperArgs = BuildPooledPosePriorMappingArguments(database, imageDir, priorSparse, threads,
                     captureProfile: captureProfile);
-                string mapperCommand = "pose_prior_mapper";
-                bool fallbackAttempted = false;
+                string mapperCommand = groundRelativeMapper ? "mapper" : "pose_prior_mapper";
+                bool fallbackAttempted = groundRelativeMapper;
                 var mapperStopwatch = Stopwatch.StartNew();
                 try
                 {
-                    progress?.Report($"POOLED {blockNumber}: запускаю COLMAP pose_prior_mapper с локальными E/N/H priors.");
-                    await Run(colmap, mapperArgs, workspace, token, "POOLED", blockNumber, "pooled_pose_prior_mapper", progress);
+                    progress?.Report(groundRelativeMapper
+                        ? $"POOLED {blockNumber}: запускаю обычный COLMAP mapper в относительной системе; RTK-привязка будет выполнена после SfM."
+                        : $"POOLED {blockNumber}: запускаю COLMAP pose_prior_mapper для профиля UAV.");
+                    await Run(colmap, mapperArgs, workspace, token, "POOLED", blockNumber,
+                        groundRelativeMapper ? "pooled_mapper" : "pooled_pose_prior_mapper", progress);
                 }
                 catch (OperationCanceledException) { throw; }
                 catch (Exception priorMapperError)
                 {
+                    if (groundRelativeMapper) throw;
                     fallbackAttempted = true;
                     mapperCommand = "mapper_fallback_process_error";
                     progress?.Report($"POOLED {blockNumber}: pose_prior_mapper завершился ошибкой; fallback на обычный mapper для этого блока: {priorMapperError.Message}");
@@ -1032,7 +1037,7 @@ public static partial class Hce600BlockStitchEngine
                 int priorRegisteredImages = priorModel is null ? 0 :
                     Hce600SelectedBlockRunner.CountRegisteredImagesInModel(priorModel);
                 int minimumRegisteredImages = Hce600BlockStitchEngine.MinimumPooledRegisteredImages(keys.Length);
-                if (!fallbackAttempted && Hce600BlockStitchEngine.ShouldRunPooledOrdinaryMapperFallback(
+                if (!groundRelativeMapper && !fallbackAttempted && Hce600BlockStitchEngine.ShouldRunPooledOrdinaryMapperFallback(
                     priorRegisteredImages, minimumRegisteredImages))
                 {
                     fallbackAttempted = true;
@@ -1054,7 +1059,7 @@ public static partial class Hce600BlockStitchEngine
                 if (preferFallback || priorModel is null)
                     mapperCommand = "mapper_fallback";
                 mapperStopwatch.Stop();
-                report.Add($"  Mapper selection: pose_prior={priorRegisteredImages}/{keys.Length}; ordinary={fallbackRegisteredImages}/{keys.Length}; selected={(preferFallback || priorModel is null ? "ordinary mapper" : "pose_prior_mapper")}.");
+                report.Add($"  Mapper selection: primary={priorRegisteredImages}/{keys.Length}; ordinaryFallback={fallbackRegisteredImages}/{keys.Length}; selected={(preferFallback || priorModel is null ? "ordinary mapper" : mapperCommand)}.");
 
                 // COLMAP mapper may leave usable frames unregistered in the initial model.
                 // Expand registration against the already extracted features/matches before
@@ -1127,6 +1132,48 @@ public static partial class Hce600BlockStitchEngine
                 report.Add($"  Sparse registration QA: {registeredImages}/{keys.Length} ({registeredImages / (double)keys.Length:P1}); benchmark targets: registration >=98%={(benchmarkRegistrationTargetMet ? "PASS" : "NOT MET")}, mean reprojection <1 px={(benchmarkReprojectionTargetMet ? "PASS" : "NOT MET")}; mean error={(reprojectionQuality?.MeanReprojectionErrorPx is double meanError ? meanError.ToString("F3", CultureInfo.InvariantCulture) + " px" : "n/a")}; matcher={matcherStopwatch.Elapsed}; mapper={mapperStopwatch.Elapsed} ({mapperCommand}); minimum={minimumRegisteredImages}; {sparseQaPath}");
                 if (reprojectionQualityWarning is not null)
                     report.Add("  Sparse reprojection QA warning: " + reprojectionQualityWarning);
+                // Export the unaligned model only to obtain the exact registered image names.
+                string preAlignTxt = Path.Combine(workspace, "sparse_txt_pre_alignment");
+                await Run(colmap, new[]
+                {
+                    "model_converter", "--input_path", selectedModel,
+                    "--output_path", preAlignTxt, "--output_type", "TXT"
+                }, workspace, token, "POOLED", blockNumber, "pooled_model_converter_pre_alignment", progress);
+                string preAlignImagesTxt = Path.Combine(preAlignTxt, "images.txt");
+                if (!File.Exists(preAlignImagesTxt))
+                    throw new InvalidDataException("COLMAP model_converter не создал images.txt для model_aligner.");
+
+                string alignerReferences = Path.Combine(workspace, "HCE600_MODEL_ALIGNER_REFERENCE_IMAGES.txt");
+                int alignerReferenceCount = blockNamespace.WriteModelAlignerReferenceFile(
+                    alignerReferences, blockControls,
+                    Hce600ColmapGeoreference.ReadRegisteredImageNames(preAlignImagesTxt));
+                if (alignerReferenceCount < 6)
+                    throw new InvalidDataException($"Для COLMAP model_aligner найдено только {alignerReferenceCount} зарегистрированных кадров с E/N/H; требуется минимум 6.");
+                string alignedModel = Path.Combine(workspace, "sparse_aligned");
+                if (Directory.Exists(alignedModel))
+                    Hce600BlockFileMutation.ExecuteWithAttributeResetRetry(
+                        () => Directory.Delete(alignedModel, recursive: true), alignedModel);
+                string alignerTransform = Path.Combine(workspace, "HCE600_MODEL_ALIGNER_SIM3.txt");
+                await Run(colmap, new[]
+                {
+                    "model_aligner",
+                    "--input_path", selectedModel,
+                    "--output_path", alignedModel,
+                    "--ref_images_path", alignerReferences,
+                    "--ref_is_gps", "0",
+                    "--alignment_type", "custom",
+                    "--alignment_max_error", "1.0",
+                    "--min_common_images", "6",
+                    "--estimate_scale", "1",
+                    "--transform_path", alignerTransform
+                }, workspace, token, "POOLED", blockNumber, "pooled_model_aligner", progress);
+                if (!File.Exists(Path.Combine(alignedModel, "images.bin")) ||
+                    !File.Exists(Path.Combine(alignedModel, "cameras.bin")) ||
+                    !File.Exists(Path.Combine(alignedModel, "points3D.bin")))
+                    throw new InvalidDataException("COLMAP model_aligner не создал полную Sim3-привязанную sparse-модель.");
+                selectedModel = alignedModel;
+                report.Add($"  COLMAP model_aligner: local Cartesian E/N/H; RANSAC alignment_max_error=1.0 m; reference camera centers={alignerReferenceCount}; Sim3={alignerTransform}.");
+
                 await Run(colmap, new[]
                 {
                     "model_converter", "--input_path", selectedModel,
@@ -1134,7 +1181,7 @@ public static partial class Hce600BlockStitchEngine
                 }, workspace, token, "POOLED", blockNumber, "pooled_model_converter", progress);
                 string imagesTxt = Path.Combine(txt, "images.txt");
                 if (!File.Exists(imagesTxt))
-                    throw new InvalidDataException("COLMAP model_converter не создал images.txt.");
+                    throw new InvalidDataException("COLMAP model_converter не создал images.txt после model_aligner.");
 
                 await Run(colmap, new[]
                 {
@@ -1155,11 +1202,17 @@ public static partial class Hce600BlockStitchEngine
                     throw new InvalidOperationException("OpenMVS pooled dense reconstruction failed: " + dense.Message);
 
                 StartStage(6);
+                // OpenMVS consumed the already aligned sparse model, so its dense cloud
+                // is already in local E/N/H. Run the existing camera-residual/zone QA without
+                // applying a second transform to the dense coordinates.
                 var georeference = blockNamespace.TryGeoreferenceBlock(imagesTxt, imageDir,
                     blockControls, dense.DensePlyPath, georeferencedPly,
-                    Path.Combine(workspace, "HCE600_GEOREFERENCING_REPORT.csv"), cameraAccuracyOptions);
+                    Path.Combine(workspace, "HCE600_GEOREFERENCING_REPORT.csv"),
+                    cameraAccuracyOptions, writeGeoreferencedPly: false);
                 if (!georeference.Success)
-                    throw new InvalidOperationException("Pooled E/N/H georeference failed: " + georeference.Message);
+                    throw new InvalidOperationException("Pooled post-alignment camera QA failed: " + georeference.Message);
+                File.Copy(dense.DensePlyPath, georeferencedPly, overwrite: true);
+                georeference.GeoreferencedPlyPath = georeferencedPly;
 
                 Hce600GeoreferencedBlockCatalog.WriteManifest(workspace, blockPlan.Key,
                     sourceImages.Length, georeference, sourceImages);
