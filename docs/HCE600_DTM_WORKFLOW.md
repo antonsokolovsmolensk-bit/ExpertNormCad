@@ -1551,7 +1551,7 @@ To reduce duplicated SQLite storage, the disposable COLMAP database inside an ac
 
 ## RTK residual QA and sparse model selection before OpenMVS
 
-After COLMAP `model_aligner` performs Sim3, keep the full aligned model in `sparse_aligned_full`; do not edit it. Export camera centers and compare them to available local E/N/H controls. Save `rtk_camera_residuals.csv` and `.json` with the following policy: <=0.5 m accepted; >0.5 to 1.0 m warning but retained; >1.0 m candidate for exclusion. A camera with no RTK record is retained, not treated as an outlier. Use COLMAP's native `image_deleter` with an image-name list containing only >1.0 m candidates to generate `sparse_openmvs_filtered`; this lets COLMAP maintain tracks and 3D-point observations. Do not write to the full aligned model or shared database. Convert both models to TXT and validate that the filtered derivative has at least six cameras and at least half the full model's registered camera count, valid 3D track observations, a largest connected component of at least 90% with no isolated cameras, and at least 70% of the full model's camera-center bounding-diagonal coverage. If any gate fails, stop before `image_undistorter`/OpenMVS, retain `sparse_aligned_full`, and report the failed metrics. The full aligned model is reused only when its input/reference signature matches.
+After COLMAP `model_aligner` performs Sim3, keep the full aligned model in `sparse_aligned_full`; do not edit it. Export camera centres and compare them to local E/N/H controls using independent plan and height residuals. PASS is plan <=0.05 m and height <=0.08 m. WARN_KEEP is any non-PASS residual with plan <=0.10 m and height <=0.10 m; these cameras remain in WORKING and are explicitly warned in CSV/JSON. REJECT is plan >0.10 m or height >0.10 m; only those image names are passed to COLMAP `image_deleter` to create `sparse_openmvs_filtered`. A camera without RTK remains in the model and is not an outlier. Keep `sparse_aligned_full` and the shared database read-only. Connectivity/coverage QA remains mandatory before OpenMVS.
 
 
 When starting pooled auto-processing in Resume mode, the application first loads the existing `pooled-queue-state.v2.json` and resolves the saved `POOLED_BLOCKS` workspace, then fills the visible block list with stable identifiers, Primary/Context counts and saved statuses before any expensive processing begins. This preflight is read-only and must not rewrite the manifest or workspaces.
@@ -1609,8 +1609,29 @@ For each pooled block that has passed sparse registration QA:
 
 1. Build a local-coordinate OpenMVS dense cloud from the accepted sparse mapper model and save it as openmvs_local/scene_dense.ply. Register this artifact in the project overview as COLMAP_LOCAL_UNREGISTERED; it is a recoverable preview, not an MSK-25 product.
 2. Run COLMAP 4.1.1 model_aligner using --ref_is_gps 0 --alignment_type custom --alignment_max_error 1.0 --min_common_images 6 --transform_path .... Do not pass --estimate_scale: 4.1.1 estimates the Sim3 scale for custom alignment without that removed option.
-3. Produce sparse_aligned_full, compute rtk_camera_residuals.csv/.json, and create sparse_openmvs_filtered with image_deleter for camera residual candidates above 1.0 m. The existing connectivity/coverage QA must pass before the filtered model is accepted.
+3. Produce sparse_aligned_full and rtk_camera_residuals.csv/.json with independent plan/height limits: PASS <=0.05/0.08 m, WARN_KEEP <=0.10/0.10 m, REJECT above 0.10 m on either axis. Create sparse_openmvs_filtered with image_deleter using only REJECT cameras; connectivity/coverage QA must pass before accepting the filtered model.
 4. If no RTK cameras were excluded, apply the saved COLMAP Sim3 (scale, quaternion, translation) to the preserved local dense PLY to create scene_dense_georef.ply. If cameras were excluded, run OpenMVS from the filtered sparse model and use that output for the final georeferenced cloud. In both cases retain the local unregistered PLY as a separate fallback artifact.
 5. If Sim3, RTK QA, or final dense processing fails, keep the local PLY visible in the overview products and mark the block for review; do not discard the already-computed sparse model or database.
 
 Resume behavior: if a selected block has a valid database.db and complete sparse_mapper/0 (images.bin, cameras.bin, points3D.bin), reuse both and skip matching/mapper. Reuse an existing local dense PLY when present. Never overwrite the original Global Graph database or mutate the source night-run directory.
+
+
+## 28.12.2026 — HCE600 centimetre RTK acceptance and three product layers
+
+This section supersedes the earlier pooled RTK residual policy that used 0.5 m / 1.0 m camera residual thresholds. Those metre-scale values are not geodetic acceptance tolerances; the separate COLMAP model_aligner RANSAC setting `alignment_max_error=1.0` remains an alignment-solver robustness parameter only and is not an RTK QA threshold.
+
+### Independent RTK plan/height limits
+
+- **PASS:** planimetric residual `sqrt(dE²+dN²) <= 0.05 m` and absolute height residual `|dH| <= 0.08 m`.
+- **WARN / keep:** PASS is not met, but plan residual is `<= 0.10 m` and height residual is `<= 0.10 m`. These cameras remain eligible for the WORKING cloud and the reports explicitly mark `WARN_KEEP`; they are not added to the image-deleter list.
+- **REJECT:** plan residual is `> 0.10 m` or height residual is `> 0.10 m`. Only these image names are passed to COLMAP `image_deleter` to create the derived `sparse_openmvs_filtered` model.
+- Missing RTK controls are `NO_RTK_KEEP`, never silently treated as residual outliers. They may contribute to an ANCHOR_CANDIDATE block when the internal sparse geometry is sound.
+- `rtk_camera_residuals.csv` and `.json` record plan, height and combined 3D residuals separately, with explicit PASS/WARN_KEEP/REJECT status and exact thresholds. The immutable `sparse_aligned_full`, its source `database.db`, and the shared Global Graph database are not modified by filtering.
+
+### Strict output categories
+
+1. **WORKING** — georeferenced MSK-25 points within the accepted RTK camera corridor. PASS and WARN camera zones remain in this product; WARN is called out in the residual report and WORKING metadata. Only this category may feed engineering surface/DTM calculations.
+2. **ANCHOR_CANDIDATE** — a connected block with mean sparse reprojection error below 1 px, but too few or insufficiently accurate RTK camera centres to certify an MSK-25 placement. Preserve its local dense PLY and metadata under `ANCHOR_CANDIDATE`, explicitly labelled «Требует посадки на опорные точки / реперы». It is not a WORKING cloud and is not eligible for engineering DTM; it can be placed later using surveyed benchmarks without rebuilding its matching/sparse reconstruction.
+3. **OVERVIEW_ONLY** — material that cannot be certified or has weak/disconnected internal geometry. Preserve it separately with the filename and metadata label «Только для обзорности»; never merge it into WORKING or engineering DTM.
+
+The pooled engine preserves all three categories as separate outputs. A failed RTK alignment/QA does not delete the local dense PLY; when sparse registration is accepted and mean reprojection error is below 1 px, the catch/recovery path stores it as ANCHOR_CANDIDATE, otherwise it is retained as OVERVIEW_ONLY. Regression coverage verifies centimetre boundaries, separate plan/height report columns, the exact image-deleter reject list, missing-RTK retention, and explicit metadata for all three layers. The full aligned sparse model and existing run/database folders remain untouched.
