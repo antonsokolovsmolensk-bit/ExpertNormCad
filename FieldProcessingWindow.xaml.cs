@@ -1179,7 +1179,11 @@ namespace ExpertNormCAD
                 try
                 {
                     string? selectedKey = (LstResumeBlocks.SelectedItem as Hce600QueueBlockState)?.Key;
+                    var checkedKeys = _resumeQueue.Blocks.Where(x => x.Selected)
+                        .Select(x => x.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
                     var pooled = Hce600PooledResumeInspection.Inspect(_resumeOutputRoot);
+                    foreach (var block in pooled.Queue.Blocks)
+                        block.Selected = checkedKeys.Contains(block.Key);
                     _resumeQueue = pooled.Queue;
                     LstResumeBlocks.ItemsSource = null;
                     LstResumeBlocks.ItemsSource = pooled.Queue.Blocks;
