@@ -1480,12 +1480,19 @@ public static partial class Hce600BlockStitchEngine
                     blockNamespace.Bindings.Where(x => blockPlan.Primary.Contains(x.FrameKey, StringComparer.OrdinalIgnoreCase))
                         .Select(x => x.ColmapImageName).ToArray(), residualReport.Rows);
                 bool engineeringEligible = zones.WorkingPoints > 0;
+                string overviewOnlyProduct = Path.Combine(resultsRoot, "OVERVIEW",
+                    $"block_{blockNumber:D4}_OVERVIEW_ONLY_ТОЛЬКО_ДЛЯ_ОБЗОРНОСТИ.ply");
+                string layerStatusNote = zones.OverviewPoints > 0
+                    ? " OVERVIEW_ONLY: Только для обзорности; product=" + overviewOnlyProduct + "."
+                    : string.Empty;
                 Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key,
                     engineeringEligible ? "COMPLETED" : "OVERVIEW",
-                    engineeringEligible ? "Камеры и точки разделены по индивидуальным допускам 1:500." :
-                        "Ни одна зарегистрированная камера не прошла индивидуальные допуски; весь блок сохранён в обзорном слое.");
+                    (engineeringEligible
+                        ? "WORKING сформирован; PASS/WARN остаются в рабочем расчёте, WARN помечены в RTK отчёте."
+                        : "WORKING не сформирован; блок сохранён только как OVERVIEW_ONLY: Только для обзорности.") +
+                    layerStatusNote);
                 completed++;
-                string completionMessage = $"{(engineeringEligible ? "WORKING" : "OVERVIEW")}; frames={keys.Length}; controls={georeference.InlierCameraControls}/{georeference.MatchedCameraControls}; RMS EN={georeference.RmsResidual:F3}; RMS H={georeference.RmsHeightResidual:F3}.";
+                string completionMessage = $"{(engineeringEligible ? "WORKING" : "OVERVIEW_ONLY")}; WORKING points={zones.WorkingPoints:N0}; OVERVIEW_ONLY points={zones.OverviewPoints:N0}; frames={keys.Length}; controls={georeference.InlierCameraControls}/{georeference.MatchedCameraControls}; RMS EN={georeference.RmsResidual:F3}; RMS H={georeference.RmsHeightResidual:F3}.";
                 report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: {(blockPlan.IsBridge ? "BRIDGE/TIE-ONLY" : "SURFACE")}; {completionMessage}");
                 string databaseCleanup = CleanupCompletedPooledBlockDatabaseCopies(
                     outputRoot, blockId, blockPlan.Key);
@@ -1507,7 +1514,9 @@ public static partial class Hce600BlockStitchEngine
             {
                 if (activeStage > 0) stageFailed?.Invoke(activeStage, ex.Message);
                 bool anchorCandidateSaved = false;
+                bool overviewOnlySaved = false;
                 string anchorCandidateProductPath = string.Empty;
+                string overviewOnlyProductPath = string.Empty;
                 string preservedDense = Path.Combine(openMvsOutput, "scene_dense.ply");
                 if (!File.Exists(preservedDense))
                     preservedDense = Path.Combine(workspace, "openmvs_local", "scene_dense.ply");
@@ -1531,9 +1540,11 @@ public static partial class Hce600BlockStitchEngine
                         }
                         else
                         {
-                            Hce600PooledOverviewLayer.Save(resultsRoot, preservedDense, blockNumber, blockPlan.Key,
+                            overviewOnlyProductPath = Hce600PooledOverviewLayer.Save(resultsRoot, preservedDense, blockNumber, blockPlan.Key,
                                 "Dense reconstruction preserved but E/N/H georeference/engineering QA did not pass; only for visual overview.",
                                 "COLMAP_LOCAL_UNREGISTERED", 0, double.NaN, double.NaN);
+                            overviewOnlySaved = true;
+                            report.Add($"[{blockNumber}/{executionBlocks.Count}] OVERVIEW_ONLY saved: Только для обзорности; product={overviewOnlyProductPath}.");
                         }
                     }
                     catch (Exception overviewError)
@@ -1541,12 +1552,14 @@ public static partial class Hce600BlockStitchEngine
                         report.Add($"[{blockNumber}/{executionBlocks.Count}] non-working layer copy warning: {overviewError.Message}");
                     }
                 }
-                string finalBlockStatus = anchorCandidateSaved ? "OVERVIEW" : "FAILED";
+                string finalBlockStatus = anchorCandidateSaved || overviewOnlySaved ? "OVERVIEW" : "FAILED";
                 string finalBlockMessage = anchorCandidateSaved
                     ? "ANCHOR_CANDIDATE: внутренняя геометрия связного блока сохранена; требуется посадка на опорные точки / реперы. Product=" + anchorCandidateProductPath + ". " + ex.Message
-                    : ex.ToString();
+                    : overviewOnlySaved
+                        ? "OVERVIEW_ONLY: Только для обзорности; продукт не пригоден для рабочей геодезии. Product=" + overviewOnlyProductPath + ". " + ex.Message
+                        : ex.ToString();
                 Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key, finalBlockStatus, finalBlockMessage);
-                if (anchorCandidateSaved) completed++; else failed++;
+                if (anchorCandidateSaved || overviewOnlySaved) completed++; else failed++;
                 report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: {finalBlockStatus}; artifacts preserved. {ex.Message}");
                 SessionBlackBoxLogger.LogError("HCE600 / pooled block",
                     "Ошибка изолирована в pooled-блоке; существующие артефакты сохранены.", ex,
