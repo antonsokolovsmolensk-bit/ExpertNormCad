@@ -1102,6 +1102,7 @@ namespace ExpertNormCAD
                         if (message.Contains(block.Key, StringComparison.OrdinalIgnoreCase) &&
                             message.Contains("запуск", StringComparison.OrdinalIgnoreCase))
                         {
+                            block.DisplayStatus = "[В работе]";
                             block.ResumeGuardLabel = "[В РАБОТЕ]";
                             block.ResumeGuardReason = message;
                         }
