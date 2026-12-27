@@ -683,6 +683,7 @@ public static partial class Hce600BlockStitchEngine
             bool selectedSavedResume = deferFilterToSavedBlock && selectedKeys!.Contains(blockPlan.Key);
             bool reuseExistingBlockDatabase = false;
             bool reuseSavedSparseMapper = false;
+            string savedMapperModel = Path.Combine(workspace, "sparse_mapper", "0");
             if (selectedSavedResume)
             {
                 bool hasDenseArtifact = File.Exists(existingDenseArtifact) && new FileInfo(existingDenseArtifact).Length >= 128;
@@ -690,7 +691,6 @@ public static partial class Hce600BlockStitchEngine
                     File.Exists(Path.Combine(d, "images.bin")) &&
                     File.Exists(Path.Combine(d, "cameras.bin")) &&
                     File.Exists(Path.Combine(d, "points3D.bin")));
-                string savedMapperModel = Path.Combine(workspace, "sparse_mapper", "0");
                 bool hasReusableMapperModel =
                     File.Exists(Path.Combine(savedMapperModel, "images.bin")) &&
                     File.Exists(Path.Combine(savedMapperModel, "cameras.bin")) &&
@@ -1094,6 +1094,7 @@ public static partial class Hce600BlockStitchEngine
                 // Expand registration against the already extracted features/matches before
                 // OpenMVS so the georeference stage has the maximum available camera poses.
                 string selectedModel = model;
+                int selectedRegisteredBeforeImageRegistrator = Hce600SelectedBlockRunner.CountRegisteredImagesInModel(selectedModel);
                 string registeredModel = Path.Combine(workspace, "sparse_registered");
                 try
                 {
@@ -1108,8 +1109,16 @@ public static partial class Hce600BlockStitchEngine
                         File.Exists(Path.Combine(registeredModel, "cameras.bin")) &&
                         File.Exists(Path.Combine(registeredModel, "points3D.bin")))
                     {
-                        selectedModel = registeredModel;
-                        progress?.Report($"POOLED {blockNumber}: COLMAP image_registrator expanded the registered camera set.");
+                        int registeredAfterImageRegistrator = Hce600SelectedBlockRunner.CountRegisteredImagesInModel(registeredModel);
+                        if (registeredAfterImageRegistrator > selectedRegisteredBeforeImageRegistrator)
+                        {
+                            selectedModel = registeredModel;
+                            progress?.Report($"POOLED {blockNumber}: COLMAP image_registrator expanded registered cameras {selectedRegisteredBeforeImageRegistrator} -> {registeredAfterImageRegistrator}.");
+                        }
+                        else
+                        {
+                            report.Add($"  image_registrator added no cameras ({selectedRegisteredBeforeImageRegistrator} -> {registeredAfterImageRegistrator}); preserving the original mapper model and its rigs/frames structure.");
+                        }
                     }
                 }
                 catch (OperationCanceledException) { throw; }
@@ -1167,18 +1176,10 @@ public static partial class Hce600BlockStitchEngine
                     // Export the unaligned model only to obtain the exact registered image names.
                     string preAlignTxt = Path.Combine(workspace, "sparse_txt_pre_alignment");
                     Directory.CreateDirectory(preAlignTxt);
-                    string mapperModelZero = Path.Combine(workspace, "sparse_mapper", "0");
-                    int mapperZeroRegistered = Directory.Exists(mapperModelZero)
-                        ? Hce600SelectedBlockRunner.CountRegisteredImagesInModel(mapperModelZero)
-                        : -1;
-                    int selectedRegistered = Hce600SelectedBlockRunner.CountRegisteredImagesInModel(selectedModel);
-                    // COLMAP 4.1.1 image_registrator can rewrite rig/frame metadata even when it
-                    // adds no cameras. In that case export the untouched mapper model instead.
-                    if (mapperZeroRegistered > 0 && selectedRegistered <= mapperZeroRegistered)
-                    {
-                        selectedModel = mapperModelZero;
-                        report.Add("  Pre-alignment export: image_registrator added no registered cameras; using untouched sparse_mapper/0.");
-                    }
+                    // If image_registrator added no cameras, selectedModel is still the untouched
+                    // mapper output. Avoid converting its rewritten output: COLMAP 4.1.1 may
+                    // alter rigs/frames even when the registered camera count is unchanged.
+                    Directory.CreateDirectory(preAlignTxt);
                     await Run(colmap, new[]
                     {
                         "model_converter", "--input_path", selectedModel,
