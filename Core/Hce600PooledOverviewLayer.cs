@@ -72,7 +72,7 @@ public static class Hce600PooledOverviewLayer
 
         string combined = Path.Combine(overviewDirectory, "HCE600_OVERVIEW_BACKGROUND.ply");
         string metadataPath = Path.ChangeExtension(combined, ".json");
-        var entries = Directory.GetFiles(overviewDirectory, "block_*_OVERVIEW_ONLY_ТОЛЬКО_ДЛЯ_ОБЗОРНОСТИ.json")
+        var entries = Directory.GetFiles(overviewDirectory, "block_*_OVERVIEW*.json")
             .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
             .Select(path =>
             {
