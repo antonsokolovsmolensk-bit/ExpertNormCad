@@ -552,9 +552,9 @@ public static partial class Hce600BlockStitchEngine
             var zoningCameras = primaryAccuracy.Concat(rejectedPrimaryAccuracy).ToArray();
             if (zoningCameras.Length == 0)
                 throw new InvalidDataException("No registered Primary or rejected RTK camera centres are available for surface ownership in block " + blockKey + ".");
-            string workingDirectory = Path.Combine(resultsRoot, "WORKING");
+            string workingDirectory = Path.Combine(resultsRoot, "WORKING", $"block_{number:D4}");
             Directory.CreateDirectory(workingDirectory);
-            string workingPly = Path.Combine(workingDirectory, $"pooled_block_{number:D4}_WORKING.ply");
+            string workingPly = Path.Combine(workingDirectory, "scene_dense_georef.ply");
             string overviewPly = Path.Combine(resultsRoot, "OVERVIEW", $"block_{number:D4}_OVERVIEW.ply");
             var split = Hce600PooledZoneSplitter.Split(georeferencedPly, workingPly, overviewPly,
                 zoningCameras, token, cameraAccuracyOptions.GuardRadiusMeters,
