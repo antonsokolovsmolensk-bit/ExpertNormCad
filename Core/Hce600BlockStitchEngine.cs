@@ -2187,7 +2187,6 @@ namespace ExpertNormCAD.Core
                 "--alignment_type", "custom",
                 "--alignment_max_error", "1.0",
                 "--min_common_images", "6",
-                "--estimate_scale", "1",
                 "--transform_path", transformPath
             };
         }
