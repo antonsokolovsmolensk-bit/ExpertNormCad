@@ -1207,6 +1207,7 @@ public static partial class Hce600BlockStitchEngine
                 {
                     // Preserve a local-coordinate dense cloud before any georeference step.
                     // If Sim3/RTK later fails, this artifact remains visible as an unregistered overview.
+                    StartStage(5);
                     string localDenseWorkspace = Path.Combine(workspace, "colmap_dense_local");
                     string localOpenMvsOutput = Path.Combine(workspace, "openmvs_local");
                     if (!File.Exists(localDensePlyPath) || new FileInfo(localDensePlyPath).Length < 128)
