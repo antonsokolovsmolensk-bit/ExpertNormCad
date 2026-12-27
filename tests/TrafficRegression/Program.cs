@@ -110,6 +110,12 @@ try
             VALUES ('{reviewAnalysis}_T-01','{reviewAnalysis}','{reviewVideo}','T-01','OTHER',NULL,'NEEDS_REVIEW',1,20,0.8);
             """);
         Seed($"""
+            INSERT INTO traffic_tracks
+            (track_id,analysis_id,video_id,tracker_local_id,vehicle_category,axle_count,axle_review_status,
+             first_seen_seconds,last_seen_seconds,confidence)
+            VALUES ('{reviewAnalysis}_T-02','{reviewAnalysis}','{reviewVideo}','T-02','OTHER',NULL,'NEEDS_REVIEW',1,20,0.8);
+            """);
+        Seed($"""
             INSERT INTO traffic_crossings
             (crossing_id,analysis_id,video_id,track_id,gate_id,direction,crossing_seconds,
              vehicle_category,axle_count,equivalent_factor,is_counted)
@@ -127,16 +133,20 @@ try
             INSERT INTO traffic_crossings
             (crossing_id,analysis_id,video_id,track_id,gate_id,direction,crossing_seconds,
              vehicle_category,axle_count,equivalent_factor,is_counted)
-            VALUES ('CROSSING-03','{reviewAnalysis}','{reviewVideo}','{reviewAnalysis}_T-01',
+            VALUES ('CROSSING-03','{reviewAnalysis}','{reviewVideo}','{reviewAnalysis}_T-02',
                     'GATE_01','FORWARD',11,'OTHER',NULL,1.0,1);
             """);
         transaction.Commit();
     }
 
     var confirmedReview = TrafficAnalysisStore.SaveManualReview(databasePath, reviewAnalysis,
-        new[] { new TrafficManualReviewRecord("T-01", TrafficVehicleCategory.TwoAxleHeavyTruck, 4, true) },
+        new[]
+        {
+            new TrafficManualReviewRecord("T-01", TrafficVehicleCategory.TwoAxleHeavyTruck, 4, true),
+            new TrafficManualReviewRecord("T-02", TrafficVehicleCategory.TwoAxleHeavyTruck, 4, true)
+        },
         durationSeconds: 1800);
-    Require(confirmedReview.UpdatedTracks == 1 && confirmedReview.UpdatedCrossings == 3 &&
+    Require(confirmedReview.UpdatedTracks == 2 && confirmedReview.UpdatedCrossings == 3 &&
             confirmedReview.IntervalRows == 2,
         "Manual traffic review did not update track, crossing and interval totals.");
     using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
@@ -153,7 +163,8 @@ try
             JOIN traffic_crossings c ON c.track_id=t.track_id
             JOIN traffic_interval_totals i ON i.analysis_id=t.analysis_id
                  AND i.gate_id=c.gate_id AND i.direction=c.direction
-            WHERE t.analysis_id=$analysis;
+            WHERE t.analysis_id=$analysis AND c.gate_id='GATE_01' AND c.direction='FORWARD'
+            LIMIT 1;
             """;
         command.Parameters.AddWithValue("$analysis", reviewAnalysis);
         using var reader = command.ExecuteReader();
@@ -165,9 +176,13 @@ try
             "Manual traffic corrections were not persisted consistently into tracks, crossings and interval totals.");
     }
     var unresolvedReview = TrafficAnalysisStore.SaveManualReview(databasePath, reviewAnalysis,
-        new[] { new TrafficManualReviewRecord("T-01", TrafficVehicleCategory.Other, null, false) },
+        new[]
+        {
+            new TrafficManualReviewRecord("T-01", TrafficVehicleCategory.Other, null, false),
+            new TrafficManualReviewRecord("T-02", TrafficVehicleCategory.Other, null, false)
+        },
         durationSeconds: 1800);
-    Require(unresolvedReview.UpdatedTracks == 1 && unresolvedReview.UpdatedCrossings == 3,
+    Require(unresolvedReview.UpdatedTracks == 2 && unresolvedReview.UpdatedCrossings == 3,
         "Unresolved manual review did not persist.");
     using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
     {
@@ -184,7 +199,11 @@ try
     }
 
     TrafficAnalysisStore.SaveManualReview(databasePath, reviewAnalysis,
-        new[] { new TrafficManualReviewRecord("T-01", TrafficVehicleCategory.Other, null, false, Counted: false) },
+        new[]
+        {
+            new TrafficManualReviewRecord("T-01", TrafficVehicleCategory.Other, null, false, Counted: false),
+            new TrafficManualReviewRecord("T-02", TrafficVehicleCategory.Other, null, false, Counted: false)
+        },
         durationSeconds: 1800);
     using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
     {
