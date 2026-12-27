@@ -1099,8 +1099,10 @@ namespace ExpertNormCAD
                     TxtResumeStatus.Text = message;
                     foreach (var block in selected)
                     {
-                        if (message.Contains(block.Key, StringComparison.OrdinalIgnoreCase) &&
-                            message.Contains("запуск", StringComparison.OrdinalIgnoreCase))
+                        bool blockStarted = message.Contains("начало обработки блока", StringComparison.OrdinalIgnoreCase) ||
+                            message.Contains("запускаю", StringComparison.OrdinalIgnoreCase) ||
+                            message.Contains("running", StringComparison.OrdinalIgnoreCase);
+                        if (message.Contains(block.Key, StringComparison.OrdinalIgnoreCase) && blockStarted)
                         {
                             block.DisplayStatus = "[В работе]";
                             block.ResumeGuardLabel = "[В РАБОТЕ]";
