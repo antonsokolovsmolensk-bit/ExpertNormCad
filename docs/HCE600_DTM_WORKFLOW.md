@@ -1518,3 +1518,27 @@ RANSAC-ошибка из исходного лога уже устранена �
 - Traffic window sizing: default width 1440 px, minimum 1180×760, resizable with grip; initial layout gives the online journal more width than the video, with a draggable divider.
 
 - Status refinement: manifest state `OVERVIEW` is shown as «Готово» (the block finished with an overview-only result, not an execution error); its stored explanation is displayed as a note rather than mislabeled as an error. `NEEDS_REVIEW` / `FAILED` remain «Ошибка», with Resume Guard disposition kept separate.
+
+## 27.12.2026 — Pooled Ground HCE600 SfM and RTK alignment order
+
+For Ground HCE600 pooled blocks, do not constrain the first COLMAP bundle adjustment with metric RTK priors while the reconstruction still has an arbitrary initial baseline. The initial mapper now operates in a relative frame with the calibrated camera intrinsics held fixed:
+
+- mapper (not pose_prior_mapper);
+- Mapper.ba_refine_focal_length=0;
+- Mapper.ba_refine_extra_params=0;
+- Mapper.init_min_tri_angle=4.0;
+- Mapper.tri_min_angle=1.5;
+- Mapper.init_min_num_inliers=30;
+- Mapper.abs_pose_min_num_inliers=12;
+- Mapper.abs_pose_min_inlier_ratio=0.15;
+- Mapper.abs_pose_max_error=24.0.
+
+After mapper and image_registrator, create HCE600_MODEL_ALIGNER_REFERENCE_IMAGES.txt from registered image names and their finite local E/N/H controls. Run model_aligner in Cartesian custom mode (ref_is_gps=0, alignment_type=custom) with Sim3 scale estimation, RANSAC threshold 1.0 m and at least six common cameras. Save the transform in HCE600_MODEL_ALIGNER_SIM3.txt. Run image_undistorter and OpenMVS against the aligned sparse model, not the pre-alignment model.
+
+The resulting dense PLY is already in the local E/N/H frame. The existing per-camera residual report and 1:500 zone classification still run, but must not transform the dense PLY a second time. For UAV capture profile, retain the separate aerial mapper/georeference path.
+
+### Resume protection for the 27.12.2026 Global run
+
+For HCE600_Stitch_Pooled_GLOBAL_20261227_015032_554, block 9FF06F7FAB5AE9EA, preserve the current workspace and database.db. On selected-block Resume, reuse the existing database and exhaustive matches only if the existing SIFT inventory guard confirms every expected staged image has keypoints and descriptors. Do not rerun feature extraction, overwrite the DB from a Global Graph snapshot, rebuild the Global Graph, or redo completed matching. Mapper and model_aligner write separate outputs.
+
+The existing «Проверка и продолжение обработки отмеченных блоков» UI remains required: show the complete pooled block inventory, BlockKey, Primary/Context counts, type/purpose and statuses; selecting a block must show composition, parameters, workspace, outputs and errors/notes. Selected Resume must continue only checked blocks and retain reusable SIFT/matching data.
