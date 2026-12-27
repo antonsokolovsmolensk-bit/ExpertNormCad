@@ -954,7 +954,11 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
             if (!GridTrafficCrossings.CommitEdit(DataGridEditingUnit.Row, true)) return;
             if (countedEdit)
             {
-                row.PairStatus = row.IsCounted ? "Учтено вручную" : "Отклонено вручную";
+                foreach (var sameTrack in _crossings.Where(x => x.TrackId == row.TrackId))
+                {
+                    sameTrack.IsCounted = row.IsCounted;
+                    sameTrack.PairStatus = row.IsCounted ? "Учтено вручную" : "Отклонено вручную";
+                }
                 PersistCurrentReview();
                 GridTrafficIntervals.ItemsSource = BuildIntervals(_videoDuration);
                 GridTrafficCrossings.Items.Refresh();

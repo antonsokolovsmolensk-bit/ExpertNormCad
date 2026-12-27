@@ -2,6 +2,7 @@ using OpenCvSharp;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.InteropServices;
 
 namespace ExpertNormCAD.Core;
 
@@ -65,9 +66,15 @@ public sealed class TrafficCameraMotionStabilizer : IDisposable
             nextPointsMat, statusMat, errorsMat, new Size(21, 21), 3,
             new TermCriteria(CriteriaTypes.Eps | CriteriaTypes.Count, 30, 0.01),
             OpticalFlowFlags.None, 0.0001);
-        Point2f[] nextPoints = nextPointsMat.ToArray<Point2f>();
-        byte[] status = statusMat.ToArray<byte>();
-        float[] errors = errorsMat.ToArray<float>();
+        float[] nextPointValues = new float[_previousFeatures.Length * 2];
+        byte[] status = new byte[_previousFeatures.Length];
+        float[] errors = new float[_previousFeatures.Length];
+        Marshal.Copy(nextPointsMat.Data, nextPointValues, 0, nextPointValues.Length);
+        Marshal.Copy(statusMat.Data, status, 0, status.Length);
+        Marshal.Copy(errorsMat.Data, errors, 0, errors.Length);
+        var nextPoints = new Point2f[_previousFeatures.Length];
+        for (int i = 0; i < nextPoints.Length; i++)
+            nextPoints[i] = new Point2f(nextPointValues[i * 2], nextPointValues[i * 2 + 1]);
 
         var from = new List<Point2f>(nextPoints.Length);
         var to = new List<Point2f>(nextPoints.Length);
