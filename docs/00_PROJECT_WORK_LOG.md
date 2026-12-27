@@ -2484,3 +2484,14 @@ Commits: production `e1b4109fcc1f088f9775eae85327d52ae58faca3`; regression `75ec
 - Список должен читать фактический pooled manifest/state store, отражать все компоненты и bridge/context-only записи с явным типом, синхронно обновлять статусы. Для блока <6 кадров показывать пропуск; не отправлять его в Mapper.
 - Точечный Resume обязан использовать существующий selected-block runner и его валидацию БД. Запрещено при выборе блока пересобирать Global Graph, очищать очередь, архивировать валидную DB или заменять её свежим snapshot. Добавить UI/model regression на список, статусы, выбор BlockKey и безопасный Resume.
 - Текущий коммит — только документация/аудит: UI-код не менялся; новый CI/prerelease не запускался. Ветка feature остаётся рабочей; main/v1.10.56 не затрагивались.
+
+
+## 27.12.2026 — build 550 field run: Mapper returns success with only two frames
+
+- Owner's overnight run HCE600_Stitch_Pooled_GLOBAL_20261226_131643_452 completed without technical crashes. EvaluateGate passed, 158 blocks were planned, and blocks 0001–0003 (475 frames each) completed pooled exhaustive matching. Queue state marked them NEEDS_REVIEW: 3/475, 2/475, and 2/475 registered images.
+- The latest diagnostic report for block 0003 shows pose_prior_mapper with ExitCode=0, but its log repeatedly reports num_reg_frames=2; most remaining frames see zero existing 3D points. The subsequent image_registrator likewise cannot expand the model for most images. Thus the previous explanation "fallback only if pose_prior_mapper crashes" was incomplete: COLMAP's successful process exit did not imply a usable reconstruction.
+- Code change on the feature branch: ordinary mapper fallback now also runs when the prior mapper completes normally but its sparse model is below the existing minimum registered-image threshold. Both mapper attempts use the same saved block database and existing SIFT/matches; outputs are isolated and preserved separately, and the model with the higher registered-image count is selected. Existing exception-based fallback remains.
+- Added regression checks for low-registration fallback trigger and best-model selection. Exact-HEAD Windows CI is running; prerelease must wait for a green build and tests.
+- No edits to user field folders or block databases. No changes to main or stable v1.10.56.
+- Follow-up diagnosis if ordinary mapper also returns a tiny model: inspect block-local verified-pair connected components and the selected initial pair; do not blindly relax RTK standard deviations or change the 475-frame partition to 150–250 without evidence.
+- Keep the pooled-block list UI requirement active: display every planned block and Primary/Context counts, type/purpose and live state; selecting a block must show its frames, parameters, workspace, outputs/errors, and offer guarded selected-block Resume. The action must preserve existing database.db and must not rerun Global Graph.
