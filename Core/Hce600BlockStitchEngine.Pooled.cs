@@ -558,16 +558,23 @@ public static partial class Hce600BlockStitchEngine
                 {
                     blockKey,
                     layerName = "WORKING",
+                    displayLabel = "В геодезических допусках МСК-25",
                     pointCount = split.WorkingPoints,
                     engineeringDtmEligible = contributesSurface && split.WorkingPoints > 0,
-                    planToleranceMeters = georeference.PlanToleranceMeters,
-                    heightToleranceMeters = georeference.HeightToleranceMeters,
+                    planPassToleranceMeters = georeference.PlanToleranceMeters,
+                    heightPassToleranceMeters = georeference.HeightToleranceMeters,
+                    planRejectAboveMeters = georeference.PlanRejectToleranceMeters,
+                    heightRejectAboveMeters = georeference.HeightRejectToleranceMeters,
+                    passCameraCount = primaryAccuracy.Count(c => c.WithinEngineeringTolerance && !c.Borderline),
+                    warningCameraCount = primaryAccuracy.Count(c => c.Borderline),
+                    rejectCameraCount = primaryAccuracy.Count(c => !c.WithinEngineeringTolerance),
+                    warningPolicy = "WARN cameras remain in WORKING and must be reviewed in rtk_camera_residuals.csv/.json",
                     guardRadiusMeters = cameraAccuracyOptions.GuardRadiusMeters,
                     cameraAssignment = "nearest registered camera centre in project E/N; OpenMVS does not expose per-point source-camera provenance",
                     createdUtc = DateTime.UtcNow
                 }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }),
                 new UTF8Encoding(false));
-            report.Add($"  Зональное разделение: WORKING={split.WorkingPoints:N0}; OVERVIEW={split.OverviewPoints:N0}; камеры в допуске={georeference.CameraAccuracy.Count(c => c.WithinEngineeringTolerance)}/{georeference.CameraAccuracy.Count}; пороги ΔEN≤{georeference.PlanToleranceMeters:F3} м, |ΔH|≤{georeference.HeightToleranceMeters:F3} м.");
+            report.Add($"  Зональное разделение: WORKING={split.WorkingPoints:N0}; OVERVIEW_ONLY={split.OverviewPoints:N0}; PASS={primaryAccuracy.Count(c => c.WithinEngineeringTolerance && !c.Borderline)}; WARN kept in WORKING={primaryAccuracy.Count(c => c.Borderline)}; REJECT={primaryAccuracy.Count(c => !c.WithinEngineeringTolerance)}; PASS thresholds ΔEN≤{georeference.PlanToleranceMeters:F3} м, |ΔH|≤{georeference.HeightToleranceMeters:F3} м; reject above ΔEN>{georeference.PlanRejectToleranceMeters:F3} м or |ΔH|>{georeference.HeightRejectToleranceMeters:F3} м.");
             return split;
         }
         foreach (var blockPlan in executionBlocks)
@@ -1490,13 +1497,28 @@ public static partial class Hce600BlockStitchEngine
                 {
                     try
                     {
-                        Hce600PooledOverviewLayer.Save(resultsRoot, preservedDense, blockNumber, blockPlan.Key,
-                            "Dense reconstruction preserved but E/N/H georeference/engineering QA did not pass.",
-                            "COLMAP_LOCAL_UNREGISTERED", 0, double.NaN, double.NaN);
+                        if (sparseRegistrationAccepted &&
+                            reprojectionQuality?.MeanReprojectionErrorPx is double meanReprojection &&
+                            double.IsFinite(meanReprojection) && meanReprojection < 1.0)
+                        {
+                            string anchorCandidate = Hce600PooledAnchorCandidateLayer.Save(
+                                resultsRoot, preservedDense, blockNumber, blockPlan.Key,
+                                registeredImages, blockControls.Count, meanReprojection,
+                                "Внутренняя геометрия связного sparse-блока пригодна (mean reprojection < 1 px), " +
+                                "но RTK-центров недостаточно или их точность не позволяет подтвердить посадку в МСК-25. " +
+                                "Требуется независимая посадка по опорным точкам / реперам. " + ex.Message);
+                            report.Add($"[{blockNumber}/{executionBlocks.Count}] ANCHOR_CANDIDATE saved: {anchorCandidate}; mean reprojection={meanReprojection:F3} px; registered={registeredImages}; RTK controls={blockControls.Count}; not eligible for engineering DTM.");
+                        }
+                        else
+                        {
+                            Hce600PooledOverviewLayer.Save(resultsRoot, preservedDense, blockNumber, blockPlan.Key,
+                                "Dense reconstruction preserved but E/N/H georeference/engineering QA did not pass; only for visual overview.",
+                                "COLMAP_LOCAL_UNREGISTERED", 0, double.NaN, double.NaN);
+                        }
                     }
                     catch (Exception overviewError)
                     {
-                        report.Add($"[{blockNumber}/{executionBlocks.Count}] OVERVIEW copy warning: {overviewError.Message}");
+                        report.Add($"[{blockNumber}/{executionBlocks.Count}] non-working layer copy warning: {overviewError.Message}");
                     }
                 }
                 Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key, "FAILED", ex.ToString());
