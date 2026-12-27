@@ -1156,20 +1156,117 @@ public static partial class Hce600BlockStitchEngine
                         Hce600ColmapGeoreference.ReadRegisteredImageNames(preAlignImagesTxt));
                     if (alignerReferenceCount < 6)
                         throw new InvalidDataException($"Для COLMAP model_aligner найдено только {alignerReferenceCount} зарегистрированных кадров с E/N/H; требуется минимум 6.");
-                    string alignedModel = Path.Combine(workspace, "sparse_aligned");
-                    if (Directory.Exists(alignedModel))
-                        Hce600BlockFileMutation.ExecuteWithAttributeResetRetry(
-                            () => Directory.Delete(alignedModel, recursive: true), alignedModel);
+                    string alignedModel = Path.Combine(workspace, "sparse_aligned_full");
                     string alignerTransform = Path.Combine(workspace, "HCE600_MODEL_ALIGNER_SIM3.txt");
-                    await Run(colmap, BuildPooledModelAlignerArguments(
-                    selectedModel, alignedModel, alignerReferences, alignerTransform),
-                    workspace, token, "POOLED", blockNumber, "pooled_model_aligner", progress);
-                    if (!File.Exists(Path.Combine(alignedModel, "images.bin")) ||
-                        !File.Exists(Path.Combine(alignedModel, "cameras.bin")) ||
-                        !File.Exists(Path.Combine(alignedModel, "points3D.bin")))
-                        throw new InvalidDataException("COLMAP model_aligner не создал полную Sim3-привязанную sparse-модель.");
+                    string alignmentSignature = Hce600PooledSparseModelQa.ComputeAlignmentInputSignature(
+                        selectedModel, alignerReferences);
+                    string alignedMetadata = Path.Combine(alignedModel, "HCE600_SPARSE_ALIGNED_FULL.meta.json");
+                    bool reuseAlignedFull = Directory.Exists(alignedModel);
+                    if (reuseAlignedFull)
+                    {
+                        if (!File.Exists(Path.Combine(alignedModel, "images.bin")) ||
+                            !File.Exists(Path.Combine(alignedModel, "cameras.bin")) ||
+                            !File.Exists(Path.Combine(alignedModel, "points3D.bin")) ||
+                            !File.Exists(alignedMetadata))
+                            throw new InvalidDataException("sparse_aligned_full уже существует, но не имеет полного набора COLMAP-файлов и метаданных происхождения; неизменяемая модель сохранена, перезапись запрещена.");
+                        using var metadataDocument = System.Text.Json.JsonDocument.Parse(File.ReadAllText(alignedMetadata));
+                        string savedSignature = metadataDocument.RootElement.GetProperty("alignmentInputSignature").GetString() ?? string.Empty;
+                        if (!savedSignature.Equals(alignmentSignature, StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidDataException("Существующая sparse_aligned_full относится к другому исходному sparse-моделю или набору RTK-привязок; модель сохранена без перезаписи.");
+                        report.Add("  sparse_aligned_full: immutable aligned model reused; input signature matches.");
+                    }
+                    else
+                    {
+                        string alignedBuild = Path.Combine(workspace, "sparse_aligned_full_BUILD");
+                        if (Directory.Exists(alignedBuild))
+                            Hce600BlockFileMutation.ExecuteWithAttributeResetRetry(
+                                () => Directory.Delete(alignedBuild, recursive: true), alignedBuild);
+                        await Run(colmap, BuildPooledModelAlignerArguments(
+                            selectedModel, alignedBuild, alignerReferences, alignerTransform),
+                            workspace, token, "POOLED", blockNumber, "pooled_model_aligner", progress);
+                        if (!File.Exists(Path.Combine(alignedBuild, "images.bin")) ||
+                            !File.Exists(Path.Combine(alignedBuild, "cameras.bin")) ||
+                            !File.Exists(Path.Combine(alignedBuild, "points3D.bin")))
+                            throw new InvalidDataException("COLMAP model_aligner не создал полную Sim3-привязанную sparse-модель.");
+                        File.WriteAllText(Path.Combine(alignedBuild, "HCE600_SPARSE_ALIGNED_FULL.meta.json"),
+                            System.Text.Json.JsonSerializer.Serialize(new
+                            {
+                                schema = "HCE600_SPARSE_ALIGNED_FULL_V1",
+                                createdUtc = DateTime.UtcNow,
+                                alignmentInputSignature = alignmentSignature,
+                                sourceModel = selectedModel,
+                                referenceFile = alignerReferences,
+                                transformFile = alignerTransform,
+                                referenceCameraCount = alignerReferenceCount
+                            }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }),
+                            new UTF8Encoding(false));
+                        Directory.Move(alignedBuild, alignedModel);
+                        report.Add("  sparse_aligned_full: newly aligned immutable full model committed from temporary output.");
+                    }
                     selectedModel = alignedModel;
                     report.Add($"  COLMAP model_aligner: local Cartesian E/N/H; RANSAC alignment_max_error=1.0 m; reference camera centers={alignerReferenceCount}; Sim3={alignerTransform}.");
+                }
+
+                if (groundRelativeMapper)
+                {
+                    string fullTxt = Path.Combine(workspace, "sparse_aligned_full_txt");
+                    await Run(colmap, new[]
+                    {
+                        "model_converter", "--input_path", selectedModel,
+                        "--output_path", fullTxt, "--output_type", "TXT"
+                    }, workspace, token, "POOLED", blockNumber, "pooled_model_converter_aligned_full", progress);
+                    string fullImagesTxt = Path.Combine(fullTxt, "images.txt");
+                    string fullPointsTxt = Path.Combine(fullTxt, "points3D.txt");
+                    if (!File.Exists(fullImagesTxt) || !File.Exists(fullPointsTxt))
+                        throw new InvalidDataException("Не удалось экспортировать sparse_aligned_full в TXT для RTK QA.");
+
+                    var residualReport = Hce600PooledSparseModelQa.BuildResidualReport(
+                        Hce600ColmapGeoreference.ReadRegisteredCameraCenters(fullImagesTxt),
+                        blockNamespace, blockControls);
+                    string residualCsv = Path.Combine(workspace, "rtk_camera_residuals.csv");
+                    string residualJson = Path.Combine(workspace, "rtk_camera_residuals.json");
+                    string excludedNames = Path.Combine(workspace, "HCE600_RTK_EXCLUDE_IMAGE_NAMES.txt");
+                    Hce600PooledSparseModelQa.WriteResidualReports(
+                        residualReport, residualCsv, residualJson, excludedNames);
+                    report.Add($"  RTK residual QA: registered={residualReport.RegisteredCameras}; accept <=0.5 m={residualReport.Accepted}; warn/keep 0.5–1.0 m={residualReport.WarningKept}; >1.0 m candidates={residualReport.ExclusionCandidates}; no RTK kept={residualReport.WithoutRtk}. Reports: {residualCsv}; {residualJson}.");
+
+                    string filteredModel = Path.Combine(workspace, "sparse_openmvs_filtered");
+                    if (Directory.Exists(filteredModel))
+                        Hce600BlockFileMutation.ExecuteWithAttributeResetRetry(
+                            () => Directory.Delete(filteredModel, recursive: true), filteredModel);
+                    await Run(colmap, new[]
+                    {
+                        "image_deleter", "--input_path", selectedModel,
+                        "--output_path", filteredModel,
+                        "--image_names_path", excludedNames
+                    }, workspace, token, "POOLED", blockNumber, "pooled_image_deleter_rtk_filter", progress);
+                    if (!File.Exists(Path.Combine(filteredModel, "images.bin")) ||
+                        !File.Exists(Path.Combine(filteredModel, "cameras.bin")) ||
+                        !File.Exists(Path.Combine(filteredModel, "points3D.bin")))
+                        throw new InvalidDataException("COLMAP image_deleter не создал полную производную sparse_openmvs_filtered модель.");
+
+                    string filteredTxt = Path.Combine(workspace, "sparse_openmvs_filtered_txt");
+                    await Run(colmap, new[]
+                    {
+                        "model_converter", "--input_path", filteredModel,
+                        "--output_path", filteredTxt, "--output_type", "TXT"
+                    }, workspace, token, "POOLED", blockNumber, "pooled_model_converter_filtered", progress);
+                    string filteredImagesTxt = Path.Combine(filteredTxt, "images.txt");
+                    string filteredPointsTxt = Path.Combine(filteredTxt, "points3D.txt");
+                    if (!File.Exists(filteredImagesTxt) || !File.Exists(filteredPointsTxt))
+                        throw new InvalidDataException("Не удалось экспортировать sparse_openmvs_filtered для проверки целостности.");
+
+                    var integrity = Hce600PooledSparseModelQa.EvaluateFilteredModel(
+                        fullImagesTxt, fullPointsTxt, filteredImagesTxt, filteredPointsTxt);
+                    string integrityPath = Path.Combine(workspace, "HCE600_SPARSE_OPENMVS_FILTER_QA.json");
+                    File.WriteAllText(integrityPath,
+                        System.Text.Json.JsonSerializer.Serialize(integrity,
+                            new System.Text.Json.JsonSerializerOptions { WriteIndented = true }),
+                        new UTF8Encoding(false));
+                    report.Add($"  sparse_openmvs_filtered integrity: valid={integrity.IsValid}; cameras={integrity.FilteredCameraCount}/{integrity.FullCameraCount}; largest component={integrity.LargestComponentCameras} ({integrity.LargestComponentShare:P1}); isolated={integrity.IsolatedCameras}; coverage={integrity.CoverageRatio:P1}; observations={integrity.TrackObservations}; QA={integrityPath}.");
+                    if (!integrity.IsValid)
+                        throw new InvalidDataException("RTK-фильтрация нарушила целостность sparse-модели; OpenMVS остановлен. Полная sparse_aligned_full и отчёты сохранены. " + string.Join("; ", integrity.Failures));
+                    selectedModel = filteredModel;
                 }
 
                 await Run(colmap, new[]
