@@ -943,7 +943,8 @@ public sealed record Hce600CameraAccuracyOptions(
     double BorderlineMultiplier = 1.10,
     double GuardRadiusMeters = 10.0,
     double PlanRejectToleranceMeters = 0.10,
-    double HeightRejectToleranceMeters = 0.10)
+    double HeightRejectToleranceMeters = 0.10,
+    double GroundCorridorRadiusMeters = 10.0)
 {
     public static Hce600CameraAccuracyOptions Default { get; } = new();
     public void Validate()
@@ -953,7 +954,8 @@ public sealed record Hce600CameraAccuracyOptions(
             !double.IsFinite(BorderlineMultiplier) || BorderlineMultiplier < 1 || BorderlineMultiplier > 2 ||
             !double.IsFinite(GuardRadiusMeters) || GuardRadiusMeters < 0 ||
             !double.IsFinite(PlanRejectToleranceMeters) || PlanRejectToleranceMeters <= PlanToleranceMeters ||
-            !double.IsFinite(HeightRejectToleranceMeters) || HeightRejectToleranceMeters <= HeightToleranceMeters)
+            !double.IsFinite(HeightRejectToleranceMeters) || HeightRejectToleranceMeters <= HeightToleranceMeters ||
+            !double.IsFinite(GroundCorridorRadiusMeters) || GroundCorridorRadiusMeters < 0)
             throw new ArgumentOutOfRangeException(nameof(PlanToleranceMeters),
                 "Допуски камер должны быть положительными; множитель пограничной зоны — от 1 до 2; защитный радиус — неотрицательный.");
     }
