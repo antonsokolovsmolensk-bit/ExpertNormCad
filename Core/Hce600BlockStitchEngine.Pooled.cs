@@ -1507,6 +1507,7 @@ public static partial class Hce600BlockStitchEngine
             {
                 if (activeStage > 0) stageFailed?.Invoke(activeStage, ex.Message);
                 bool anchorCandidateSaved = false;
+                string anchorCandidateProductPath = string.Empty;
                 string preservedDense = Path.Combine(openMvsOutput, "scene_dense.ply");
                 if (!File.Exists(preservedDense))
                     preservedDense = Path.Combine(workspace, "openmvs_local", "scene_dense.ply");
@@ -1525,6 +1526,7 @@ public static partial class Hce600BlockStitchEngine
                                 "но RTK-центров недостаточно или их точность не позволяет подтвердить посадку в МСК-25. " +
                                 "Требуется независимая посадка по опорным точкам / реперам. " + ex.Message);
                             anchorCandidateSaved = true;
+                            anchorCandidateProductPath = anchorCandidate;
                             report.Add($"[{blockNumber}/{executionBlocks.Count}] ANCHOR_CANDIDATE saved: {anchorCandidate}; mean reprojection={meanReprojection:F3} px; registered={registeredImages}; RTK controls={blockControls.Count}; not eligible for engineering DTM.");
                         }
                         else
@@ -1541,7 +1543,7 @@ public static partial class Hce600BlockStitchEngine
                 }
                 string finalBlockStatus = anchorCandidateSaved ? "OVERVIEW" : "FAILED";
                 string finalBlockMessage = anchorCandidateSaved
-                    ? "ANCHOR_CANDIDATE: внутренняя геометрия связного блока сохранена; требуется посадка на опорные точки / реперы. " + ex.Message
+                    ? "ANCHOR_CANDIDATE: внутренняя геометрия связного блока сохранена; требуется посадка на опорные точки / реперы. Product=" + anchorCandidateProductPath + ". " + ex.Message
                     : ex.ToString();
                 Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key, finalBlockStatus, finalBlockMessage);
                 if (anchorCandidateSaved) completed++; else failed++;
