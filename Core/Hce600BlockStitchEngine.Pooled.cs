@@ -1490,6 +1490,7 @@ public static partial class Hce600BlockStitchEngine
             catch (Exception ex)
             {
                 if (activeStage > 0) stageFailed?.Invoke(activeStage, ex.Message);
+                bool anchorCandidateSaved = false;
                 string preservedDense = Path.Combine(openMvsOutput, "scene_dense.ply");
                 if (!File.Exists(preservedDense))
                     preservedDense = Path.Combine(workspace, "openmvs_local", "scene_dense.ply");
@@ -1507,6 +1508,7 @@ public static partial class Hce600BlockStitchEngine
                                 "Внутренняя геометрия связного sparse-блока пригодна (mean reprojection < 1 px), " +
                                 "но RTK-центров недостаточно или их точность не позволяет подтвердить посадку в МСК-25. " +
                                 "Требуется независимая посадка по опорным точкам / реперам. " + ex.Message);
+                            anchorCandidateSaved = true;
                             report.Add($"[{blockNumber}/{executionBlocks.Count}] ANCHOR_CANDIDATE saved: {anchorCandidate}; mean reprojection={meanReprojection:F3} px; registered={registeredImages}; RTK controls={blockControls.Count}; not eligible for engineering DTM.");
                         }
                         else
@@ -1521,13 +1523,17 @@ public static partial class Hce600BlockStitchEngine
                         report.Add($"[{blockNumber}/{executionBlocks.Count}] non-working layer copy warning: {overviewError.Message}");
                     }
                 }
-                Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key, "FAILED", ex.ToString());
-                failed++;
-                report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: FAILED; artifacts preserved. {ex.Message}");
+                string finalBlockStatus = anchorCandidateSaved ? "OVERVIEW" : "FAILED";
+                string finalBlockMessage = anchorCandidateSaved
+                    ? "ANCHOR_CANDIDATE: внутренняя геометрия связного блока сохранена; требуется посадка на опорные точки / реперы. " + ex.Message
+                    : ex.ToString();
+                Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key, finalBlockStatus, finalBlockMessage);
+                if (anchorCandidateSaved) completed++; else failed++;
+                report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: {finalBlockStatus}; artifacts preserved. {ex.Message}");
                 SessionBlackBoxLogger.LogError("HCE600 / pooled block",
                     "Ошибка изолирована в pooled-блоке; существующие артефакты сохранены.", ex,
                     new Dictionary<string, string> { ["BlockKey"] = blockPlan.Key, ["Workspace"] = workspace });
-                QueueBlockDiagnostics("FAILED", ex.Message);
+                QueueBlockDiagnostics(finalBlockStatus, finalBlockMessage);
             }
 
             if (stopAfterCurrentBlock?.Invoke() == true)
