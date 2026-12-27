@@ -528,7 +528,8 @@ public static partial class Hce600BlockStitchEngine
         Hce600PooledZoneSplitter.Result SaveCameraZonedProducts(
             string georeferencedPly, int number, string blockKey,
             Hce600GeoreferenceResult georeference, bool contributesSurface,
-            IReadOnlyCollection<string> primaryColmapNames)
+            IReadOnlyCollection<string> primaryColmapNames,
+            IReadOnlyList<Hce600RtkCameraResidualRow>? rejectedResidualRows = null)
         {
             var primaryNameSet = primaryColmapNames.Select(NormalizeColmapName)
                 .SelectMany(x => new[] { x, Path.GetFileName(x) })
@@ -537,14 +538,26 @@ public static partial class Hce600BlockStitchEngine
                 primaryNameSet.Contains(NormalizeColmapName(camera.ImagePath)) ||
                 primaryNameSet.Contains(Path.GetFileName(NormalizeColmapName(camera.ImagePath))))
                 .ToArray();
-            if (primaryAccuracy.Length == 0)
-                throw new InvalidDataException("No registered Primary cameras are available for surface ownership in block " + blockKey + ".");
+            var rejectedPrimaryAccuracy = (rejectedResidualRows ?? Array.Empty<Hce600RtkCameraResidualRow>())
+                .Where(row => row.Status == "REJECT" && row.CameraX.HasValue && row.CameraY.HasValue &&
+                    row.CameraZ.HasValue &&
+                    (primaryNameSet.Contains(NormalizeColmapName(row.ImageName)) ||
+                     primaryNameSet.Contains(Path.GetFileName(NormalizeColmapName(row.ImageName)))))
+                .Select(row => new Hce600CameraAccuracy(row.ImageName,
+                    row.CameraX!.Value, row.CameraY!.Value, row.CameraZ!.Value,
+                    row.PlanResidualMeters ?? double.MaxValue,
+                    row.HeightResidualMeters ?? double.MaxValue,
+                    false, false, false))
+                .ToArray();
+            var zoningCameras = primaryAccuracy.Concat(rejectedPrimaryAccuracy).ToArray();
+            if (zoningCameras.Length == 0)
+                throw new InvalidDataException("No registered Primary or rejected RTK camera centres are available for surface ownership in block " + blockKey + ".");
             string workingDirectory = Path.Combine(resultsRoot, "WORKING");
             Directory.CreateDirectory(workingDirectory);
             string workingPly = Path.Combine(workingDirectory, $"pooled_block_{number:D4}_WORKING.ply");
             string overviewPly = Path.Combine(resultsRoot, "OVERVIEW", $"block_{number:D4}_OVERVIEW.ply");
             var split = Hce600PooledZoneSplitter.Split(georeferencedPly, workingPly, overviewPly,
-                primaryAccuracy, token, cameraAccuracyOptions.GuardRadiusMeters,
+                zoningCameras, token, cameraAccuracyOptions.GuardRadiusMeters,
                 globalPrimaryOwners, blockKey);
             if (split.WorkingPoints > 0 && contributesSurface)
                 AddBlockSurfaceProducts(split.WorkingPath, number);
@@ -567,14 +580,15 @@ public static partial class Hce600BlockStitchEngine
                     heightRejectAboveMeters = georeference.HeightRejectToleranceMeters,
                     passCameraCount = primaryAccuracy.Count(c => c.WithinEngineeringTolerance && !c.Borderline),
                     warningCameraCount = primaryAccuracy.Count(c => c.Borderline),
-                    rejectCameraCount = primaryAccuracy.Count(c => !c.WithinEngineeringTolerance),
+                    rejectCameraCount = rejectedPrimaryAccuracy.Length,
+                    rejectedCameraGuardRadiusMeters = cameraAccuracyOptions.GuardRadiusMeters,
                     warningPolicy = "WARN cameras remain in WORKING and must be reviewed in rtk_camera_residuals.csv/.json",
                     guardRadiusMeters = cameraAccuracyOptions.GuardRadiusMeters,
                     cameraAssignment = "nearest registered camera centre in project E/N; OpenMVS does not expose per-point source-camera provenance",
                     createdUtc = DateTime.UtcNow
                 }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }),
                 new UTF8Encoding(false));
-            report.Add($"  Зональное разделение: WORKING={split.WorkingPoints:N0}; OVERVIEW_ONLY={split.OverviewPoints:N0}; PASS={primaryAccuracy.Count(c => c.WithinEngineeringTolerance && !c.Borderline)}; WARN kept in WORKING={primaryAccuracy.Count(c => c.Borderline)}; REJECT={primaryAccuracy.Count(c => !c.WithinEngineeringTolerance)}; PASS thresholds ΔEN≤{georeference.PlanToleranceMeters:F3} м, |ΔH|≤{georeference.HeightToleranceMeters:F3} м; reject above ΔEN>{georeference.PlanRejectToleranceMeters:F3} м or |ΔH|>{georeference.HeightRejectToleranceMeters:F3} м.");
+            report.Add($"  Зональное разделение: WORKING={split.WorkingPoints:N0}; OVERVIEW_ONLY={split.OverviewPoints:N0}; PASS={primaryAccuracy.Count(c => c.WithinEngineeringTolerance && !c.Borderline)}; WARN kept in WORKING={primaryAccuracy.Count(c => c.Borderline)}; REJECT cameras guarded={rejectedPrimaryAccuracy.Length}; PASS thresholds ΔEN≤{georeference.PlanToleranceMeters:F3} м, |ΔH|≤{georeference.HeightToleranceMeters:F3} м; reject above ΔEN>{georeference.PlanRejectToleranceMeters:F3} м or |ΔH|>{georeference.HeightRejectToleranceMeters:F3} м.");
             return split;
         }
         foreach (var blockPlan in executionBlocks)
@@ -1462,7 +1476,7 @@ public static partial class Hce600BlockStitchEngine
                 var zones = SaveCameraZonedProducts(georeferencedPly, blockNumber, blockPlan.Key,
                     georeference, Hce600PooledBlockPlanner.ContributesSurfaceProducts(blockPlan),
                     blockNamespace.Bindings.Where(x => blockPlan.Primary.Contains(x.FrameKey, StringComparer.OrdinalIgnoreCase))
-                        .Select(x => x.ColmapImageName).ToArray());
+                        .Select(x => x.ColmapImageName).ToArray(), residualReport.Rows);
                 bool engineeringEligible = zones.WorkingPoints > 0;
                 Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key,
                     engineeringEligible ? "COMPLETED" : "OVERVIEW",
