@@ -2555,3 +2555,13 @@ The pooled auto-processing handler now performs read-only manifest/workspace ins
 
 
 Follow-up: successful legacy/base and versioned `<BlockId>_RUN_*` workspaces are also eligible for cleanup, but only after their own georeferenced PLY plus QA manifest passes catalog inspection. Resume inventory now recognizes both aligned-full and OpenMVS-filtered sparse models after local DB cleanup.
+
+
+## Traffic / ПОС-АД — классификация, осность и память подтверждённых примеров (27.12.2026)
+
+- YOLOX COCO labels `van`, `minivan`, `minibus` and `light_truck` map to passenger vehicles by default. A low-confidence (<70%) compact truck box may be refined to PassengerCar; confident or large truck boxes remain trucks. Light vehicles up to 3.5 t use the passenger-equivalent factor 1.0 in this project profile.
+- Near-identical car/truck boxes are cross-class suppressed only at high IoU and with a clear confidence winner. Car-vs-bus/truck overlap is not globally suppressed, preserving opposing vehicles during short occlusions.
+- Gate crossings have a 0.35 s same-direction refractory guard for spatially near-identical crossing points. The existing per-TrackId/per-gate one-crossing guard remains. ByteTrack retains lost tracks for short occlusions.
+- Reports show the exact confirmed axle count (including 5, not a collapsed 5+ display) and compact Russian vehicle categories. Manual edits refresh the interval/ПОС-АД summary and equivalent-intensity calculations.
+- Traffic keeps a project/object-local SQLite memory table of manually corrected vehicle crops, 64-bit visual fingerprints, category and exact axle count. The event frame/crop is captured automatically; changing category/axles in the journal marks the correction and stores the example without a separate file-copy/save operation. Passenger cars and motorcycles default to two axles. Confirmed examples can be reused only when visual fingerprint and aspect ratio match conservatively; ambiguous or weak matches do not override the detector. This is exemplar memory, not an online YOLOX weight update.
+- Regression coverage includes compact low-confidence truck refinement, exact axle display, memory persistence/matching and cross-class suppression. Exact-HEAD Windows CI remains required before control prerelease publication.
