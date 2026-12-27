@@ -15,11 +15,12 @@ namespace ExpertNormCAD.Core;
 public static class Hce600PooledOverviewLayer
 {
     public const string LayerName = "ОБЗОРНЫЙ_ФОН_НЕ_ДЛЯ_РАСЧЁТА";
+    public const double EngineeringHorizontalRmsToleranceMeters = 0.10;
     public const double EngineeringVerticalRmsToleranceMeters = 0.10;
 
     public static bool IsEngineeringEligible(int inlierControls, double horizontalRms, double verticalRms) =>
         inlierControls >= 6 &&
-        double.IsFinite(horizontalRms) && horizontalRms >= 0 && horizontalRms <= 1.0 &&
+        double.IsFinite(horizontalRms) && horizontalRms >= 0 && horizontalRms <= EngineeringHorizontalRmsToleranceMeters &&
         double.IsFinite(verticalRms) && verticalRms >= 0 &&
         verticalRms <= EngineeringVerticalRmsToleranceMeters;
 
