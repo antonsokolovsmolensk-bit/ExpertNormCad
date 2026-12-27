@@ -195,6 +195,7 @@ public static class Hce600GlobalGraphRegression
         TestRawMatchesPreservedWhenRansacRejectsGeometry(root);
         TestRunPooledAsyncAcceptsRansacRejectedRawPairs(root);
         TestPooledMapperFallbackSelection();
+        TestPooledModelAlignerReferenceExport(root);
         TestPooledResumeKeepsExistingBlockDatabase(root);
         TestPooledResumeInspectionDisplaysBlockDetails(root);
         TestResumePrefersLatestTopUpDatabase(root);
@@ -591,6 +592,35 @@ CREATE TABLE two_view_geometries(pair_id INTEGER PRIMARY KEY, rows INTEGER NOT N
             "The fallback model must not replace a better pose-prior model.");
         Require(!Hce600BlockStitchEngine.ShouldPreferPooledOrdinaryMapperFallback(120, 120),
             "Equal-size models must keep the original pose-prior result deterministically.");
+    }
+
+    private static void TestPooledModelAlignerReferenceExport(string root)
+    {
+        string folder = Path.Combine(root, "pooled-model-aligner-reference-export");
+        Directory.CreateDirectory(folder);
+        var frames = new List<Hce600PooledBlockPlanner.Frame>();
+        for (int i = 0; i < 6; i++)
+        {
+            string relative = "frame_" + i.ToString("D2") + ".jpg";
+            string full = Path.Combine(folder, relative);
+            File.WriteAllBytes(full, new byte[] { (byte)(i + 1) });
+            frames.Add(new Hce600PooledBlockPlanner.Frame("task-A", relative, full,
+                "base-A", "shift-A", 100 + i, 200 + i, 10 + i, 0));
+        }
+        var frameNamespace = Hce600PooledFrameNamespace.Create(frames);
+        var controls = frames.ToDictionary(Hce600PooledBlockPlanner.FrameKey,
+            frame => new Hce600PooledFrameNamespace.LocalControl(
+                Hce600PooledBlockPlanner.FrameKey(frame), frame.E, frame.N, frame.H, frame.Yaw, 1),
+            StringComparer.OrdinalIgnoreCase);
+        string[] registered = frameNamespace.Bindings.Take(4)
+            .Select(binding => binding.ColmapImageName).ToArray();
+        string output = Path.Combine(folder, "references.txt");
+        int rows = frameNamespace.WriteModelAlignerReferenceFile(output, controls, registered);
+        string[] lines = File.ReadAllLines(output);
+        Require(rows == 4 && lines.Length == 4 &&
+            lines[0].StartsWith(frameNamespace.Bindings[0].ColmapImageName + " 100 200 10", StringComparison.Ordinal) &&
+            !lines.Any(line => line.Contains(frameNamespace.Bindings[4].ColmapImageName, StringComparison.Ordinal)),
+            "model_aligner reference export must use exact namespaced COLMAP image names and only registered cameras with finite local E/N/H.");
     }
 
     private static void TestPooledResumeKeepsExistingBlockDatabase(string root)
