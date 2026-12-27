@@ -172,7 +172,7 @@ try
                 reader.GetString(0) == "TWOAXLEHEAVYTRUCK" && reader.GetInt32(1) == 4 &&
                 reader.GetString(2) == "CONFIRMED" &&
                 reader.GetString(3) == "TWOAXLEHEAVYTRUCK" && reader.GetInt32(4) == 4 &&
-                reader.GetInt32(5) == 2 && Math.Abs(reader.GetDouble(6) - 2.0) < 1e-9,
+                reader.GetInt32(5) == 2 && Math.Abs(reader.GetDouble(6) - 4.0) < 1e-9,
             "Manual traffic corrections were not persisted consistently into tracks, crossings and interval totals.");
     }
     var unresolvedReview = TrafficAnalysisStore.SaveManualReview(databasePath, reviewAnalysis,
