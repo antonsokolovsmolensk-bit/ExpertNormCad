@@ -42,7 +42,9 @@ public static class Hce600PooledResumeInspection
         foreach (var block in manifest.Blocks)
         {
             string id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(block.Key)))[..16];
-            string workspace = Path.Combine(blocksRoot, id);
+            // Resume workspaces may be versioned as <blockId>_RUN_<timestamp>; use the same
+            // resolver as the execution engine so inspection sees the latest preserved run.
+            string workspace = Hce600BlockStitchEngine.ResolvePooledBlockWorkspacePath(root, id);
             string database = Path.Combine(workspace, "database.db");
             string sparse = Path.Combine(workspace, "sparse");
             string sparseTxt = Path.Combine(workspace, "sparse_txt", "images.txt");
