@@ -123,13 +123,20 @@ try
             VALUES ('CROSSING-02','{reviewAnalysis}','{reviewVideo}','{reviewAnalysis}_T-01',
                     'GATE_02','REVERSE',12,'OTHER',NULL,1.0,1);
             """);
+        Seed($"""
+            INSERT INTO traffic_crossings
+            (crossing_id,analysis_id,video_id,track_id,gate_id,direction,crossing_seconds,
+             vehicle_category,axle_count,equivalent_factor,is_counted)
+            VALUES ('CROSSING-03','{reviewAnalysis}','{reviewVideo}','{reviewAnalysis}_T-01',
+                    'GATE_01','FORWARD',11,'OTHER',NULL,1.0,1);
+            """);
         transaction.Commit();
     }
 
     var confirmedReview = TrafficAnalysisStore.SaveManualReview(databasePath, reviewAnalysis,
         new[] { new TrafficManualReviewRecord("T-01", TrafficVehicleCategory.TwoAxleHeavyTruck, 4, true) },
         durationSeconds: 1800);
-    Require(confirmedReview.UpdatedTracks == 1 && confirmedReview.UpdatedCrossings == 2 &&
+    Require(confirmedReview.UpdatedTracks == 1 && confirmedReview.UpdatedCrossings == 3 &&
             confirmedReview.IntervalRows == 2,
         "Manual traffic review did not update track, crossing and interval totals.");
     using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
@@ -145,6 +152,7 @@ try
             FROM traffic_tracks t
             JOIN traffic_crossings c ON c.track_id=t.track_id
             JOIN traffic_interval_totals i ON i.analysis_id=t.analysis_id
+                 AND i.gate_id=c.gate_id AND i.direction=c.direction
             WHERE t.analysis_id=$analysis;
             """;
         command.Parameters.AddWithValue("$analysis", reviewAnalysis);
@@ -153,13 +161,13 @@ try
                 reader.GetString(0) == "TWOAXLEHEAVYTRUCK" && reader.GetInt32(1) == 4 &&
                 reader.GetString(2) == "CONFIRMED" &&
                 reader.GetString(3) == "TWOAXLEHEAVYTRUCK" && reader.GetInt32(4) == 4 &&
-                reader.GetInt32(5) == 1 && Math.Abs(reader.GetDouble(6) - 2.0) < 1e-9,
+                reader.GetInt32(5) == 2 && Math.Abs(reader.GetDouble(6) - 2.0) < 1e-9,
             "Manual traffic corrections were not persisted consistently into tracks, crossings and interval totals.");
     }
     var unresolvedReview = TrafficAnalysisStore.SaveManualReview(databasePath, reviewAnalysis,
         new[] { new TrafficManualReviewRecord("T-01", TrafficVehicleCategory.Other, null, false) },
         durationSeconds: 1800);
-    Require(unresolvedReview.UpdatedTracks == 1 && unresolvedReview.UpdatedCrossings == 2,
+    Require(unresolvedReview.UpdatedTracks == 1 && unresolvedReview.UpdatedCrossings == 3,
         "Unresolved manual review did not persist.");
     using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder
     {
@@ -187,7 +195,7 @@ try
         using var command = connection.CreateCommand();
         command.CommandText = "SELECT COUNT(*) FROM traffic_crossings WHERE analysis_id=$analysis AND is_counted=0;";
         command.Parameters.AddWithValue("$analysis", reviewAnalysis);
-        Require(Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture) == 2,
+        Require(Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture) == 3,
             "Manual include/exclude decision for paired-gate candidates was not persisted to every crossing of the TrackId.");
     }
 
