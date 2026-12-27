@@ -1200,8 +1200,42 @@ public static partial class Hce600BlockStitchEngine
                 if (reprojectionQualityWarning is not null)
                     report.Add("  Sparse reprojection QA warning: " + reprojectionQualityWarning);
                 string imagesTxt;
+                string localDensePlyPath = Path.Combine(workspace, "openmvs_local", "scene_dense.ply");
+                string pooledSim3TransformPath = Path.Combine(workspace, "HCE600_MODEL_ALIGNER_SIM3.txt");
+                bool requiresFilteredDenseRebuild = false;
                 if (groundRelativeMapper)
                 {
+                    // Preserve a local-coordinate dense cloud before any georeference step.
+                    // If Sim3/RTK later fails, this artifact remains visible as an unregistered overview.
+                    string localDenseWorkspace = Path.Combine(workspace, "colmap_dense_local");
+                    string localOpenMvsOutput = Path.Combine(workspace, "openmvs_local");
+                    if (!File.Exists(localDensePlyPath) || new FileInfo(localDensePlyPath).Length < 128)
+                    {
+                        Directory.CreateDirectory(localDenseWorkspace);
+                        await Run(colmap, new[]
+                        {
+                            "image_undistorter", "--image_path", imageDir,
+                            "--input_path", selectedModel, "--output_path", localDenseWorkspace,
+                            "--output_type", "COLMAP", "--max_image_size", "2400"
+                        }, workspace, token, "POOLED", blockNumber, "pooled_image_undistorter_local", progress);
+                        if (GroundOpenMvsCpuDenseEngine.CountUndistortedImages(localDenseWorkspace) == 0)
+                            throw new InvalidDataException("COLMAP image_undistorter не создал локальные undistorted images.");
+                        var localDense = await Task.Run(() => GroundOpenMvsCpuDenseEngine.BuildFromColmapWorkspace(
+                            openMvsBin, localDenseWorkspace, localOpenMvsOutput,
+                            GroundOpenMvsCpuDenseEngine.DenseAlgorithm.CpuPatchMatch,
+                            message => progress?.Report($"POOLED {blockNumber}: локальное облако — {message}"),
+                            token, $"pipeline=HCE600-Pooled; block={blockPlan.Key}; coordinates=COLMAP_LOCAL",
+                            denseResolutionLevel), token);
+                        if (!localDense.Success || !File.Exists(localDense.DensePlyPath))
+                            throw new InvalidOperationException("OpenMVS не сформировал резервное локальное scene_dense.ply: " + localDense.Message);
+                        localDensePlyPath = localDense.DensePlyPath;
+                    }
+                    Hce600PooledOverviewLayer.Save(resultsRoot, localDensePlyPath, blockNumber, blockPlan.Key,
+                        "Плотное облако сохранено до геопривязки; координаты локальные COLMAP, не МСК-25.",
+                        "COLMAP_LOCAL_UNREGISTERED", 0, double.NaN, double.NaN);
+                    report.Add("  Local dense fallback: scene_dense.ply сохранён и зарегистрирован в обзорных продуктах до Sim3/RTK.");
+                    progress?.Report($"POOLED {blockNumber}: локальное scene_dense.ply сохранено до геопривязки.");
+                }
                     // Export the unaligned model only to obtain the exact registered image names.
                     string preAlignTxt = Path.Combine(workspace, "sparse_txt_pre_alignment");
                     // If image_registrator added no cameras, selectedModel is still the untouched
@@ -1238,7 +1272,7 @@ public static partial class Hce600BlockStitchEngine
                     if (alignerReferenceCount < 6)
                         throw new InvalidDataException($"Для COLMAP model_aligner найдено только {alignerReferenceCount} зарегистрированных кадров с E/N/H; требуется минимум 6.");
                     string alignedModel = Path.Combine(workspace, "sparse_aligned_full");
-                    string alignerTransform = Path.Combine(workspace, "HCE600_MODEL_ALIGNER_SIM3.txt");
+                    string alignerTransform = pooledSim3TransformPath;
                     string alignmentSignature = Hce600PooledSparseModelQa.ComputeAlignmentInputSignature(
                         selectedModel, alignerReferences);
                     string alignedMetadata = Path.Combine(alignedModel, "HCE600_SPARSE_ALIGNED_FULL.meta.json");
@@ -1311,6 +1345,7 @@ public static partial class Hce600BlockStitchEngine
                     Hce600PooledSparseModelQa.WriteResidualReports(
                         residualReport, residualCsv, residualJson, excludedNames);
                     report.Add($"  RTK residual QA: registered={residualReport.RegisteredCameras}; accept <=0.5 m={residualReport.Accepted}; warn/keep 0.5–1.0 m={residualReport.WarningKept}; >1.0 m candidates={residualReport.ExclusionCandidates}; no RTK kept={residualReport.WithoutRtk}. Reports: {residualCsv}; {residualJson}.");
+                    requiresFilteredDenseRebuild = residualReport.ExclusionCandidates > 0;
 
                     string filteredModel = Path.Combine(workspace, "sparse_openmvs_filtered");
                     if (Directory.Exists(filteredModel))
@@ -1365,37 +1400,50 @@ public static partial class Hce600BlockStitchEngine
                 if (!File.Exists(imagesTxt))
                     throw new InvalidDataException("COLMAP model_converter не создал images.txt после SfM/model_aligner.");
 
-                await Run(colmap, new[]
+                string finalDensePlyPath;
+                if (groundRelativeMapper && !requiresFilteredDenseRebuild)
                 {
-                    "image_undistorter", "--image_path", imageDir,
-                    "--input_path", selectedModel, "--output_path", denseWorkspace,
-                    "--output_type", "COLMAP", "--max_image_size", "2400"
-                }, workspace, token, "POOLED", blockNumber, "pooled_image_undistorter", progress);
-                if (GroundOpenMvsCpuDenseEngine.CountUndistortedImages(denseWorkspace) == 0)
-                    throw new InvalidDataException("COLMAP image_undistorter не создал undistorted images.");
+                    // No RTK camera outliers were excluded: apply the exact COLMAP Sim3 to
+                    // the preserved local dense cloud instead of running PatchMatch twice.
+                    Hce600ColmapGeoreference.TransformPlyWithColmapSim3(
+                        localDensePlyPath, georeferencedPly, pooledSim3TransformPath);
+                    finalDensePlyPath = georeferencedPly;
+                    report.Add("  Dense Sim3: local scene_dense.ply transformed with COLMAP's saved Sim3; no RTK cameras required exclusion.");
+                }
+                else
+                {
+                    await Run(colmap, new[]
+                    {
+                        "image_undistorter", "--image_path", imageDir,
+                        "--input_path", selectedModel, "--output_path", denseWorkspace,
+                        "--output_type", "COLMAP", "--max_image_size", "2400"
+                    }, workspace, token, "POOLED", blockNumber, "pooled_image_undistorter", progress);
+                    if (GroundOpenMvsCpuDenseEngine.CountUndistortedImages(denseWorkspace) == 0)
+                        throw new InvalidDataException("COLMAP image_undistorter не создал undistorted images.");
 
-                StartStage(5);
-                var dense = await Task.Run(() => GroundOpenMvsCpuDenseEngine.BuildFromColmapWorkspace(
-                    openMvsBin, denseWorkspace, openMvsOutput,
-                    GroundOpenMvsCpuDenseEngine.DenseAlgorithm.CpuPatchMatch,
-                    message => progress?.Report($"POOLED {blockNumber}: {message}"), token,
-                    $"pipeline=HCE600-Pooled; block={blockPlan.Key}", denseResolutionLevel), token);
-                if (!dense.Success)
-                    throw new InvalidOperationException("OpenMVS pooled dense reconstruction failed: " + dense.Message);
+                    StartStage(5);
+                    var dense = await Task.Run(() => GroundOpenMvsCpuDenseEngine.BuildFromColmapWorkspace(
+                        openMvsBin, denseWorkspace, openMvsOutput,
+                        GroundOpenMvsCpuDenseEngine.DenseAlgorithm.CpuPatchMatch,
+                        message => progress?.Report($"POOLED {blockNumber}: {message}"), token,
+                        $"pipeline=HCE600-Pooled; block={blockPlan.Key}; coordinates=MSK25_FILTERED",
+                        denseResolutionLevel), token);
+                    if (!dense.Success)
+                        throw new InvalidOperationException("OpenMVS filtered dense reconstruction failed: " + dense.Message);
+                    finalDensePlyPath = dense.DensePlyPath;
+                }
 
                 StartStage(6);
-                // For GroundHce600, OpenMVS consumed the model_aligner output, so its
-                // dense cloud is already in local E/N/H. Keep the existing per-camera QA
-                // and zone classification, but do not apply a second transform to the PLY.
                 var georeference = blockNamespace.TryGeoreferenceBlock(imagesTxt, imageDir,
-                    blockControls, dense.DensePlyPath, georeferencedPly,
+                    blockControls, finalDensePlyPath, georeferencedPly,
                     Path.Combine(workspace, "HCE600_GEOREFERENCING_REPORT.csv"),
                     cameraAccuracyOptions, writeGeoreferencedPly: !groundRelativeMapper);
                 if (!georeference.Success)
                     throw new InvalidOperationException("Pooled E/N/H camera QA failed: " + georeference.Message);
                 if (groundRelativeMapper)
                 {
-                    File.Copy(dense.DensePlyPath, georeferencedPly, overwrite: true);
+                    if (!string.Equals(finalDensePlyPath, georeferencedPly, StringComparison.OrdinalIgnoreCase))
+                        File.Copy(finalDensePlyPath, georeferencedPly, overwrite: true);
                     georeference.GeoreferencedPlyPath = georeferencedPly;
                 }
 
@@ -1433,6 +1481,8 @@ public static partial class Hce600BlockStitchEngine
             {
                 if (activeStage > 0) stageFailed?.Invoke(activeStage, ex.Message);
                 string preservedDense = Path.Combine(openMvsOutput, "scene_dense.ply");
+                if (!File.Exists(preservedDense))
+                    preservedDense = Path.Combine(workspace, "openmvs_local", "scene_dense.ply");
                 if (File.Exists(preservedDense))
                 {
                     try
