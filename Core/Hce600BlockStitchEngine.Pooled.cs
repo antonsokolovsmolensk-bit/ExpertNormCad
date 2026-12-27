@@ -988,7 +988,7 @@ public static partial class Hce600BlockStitchEngine
                 // not proof of a usable model: COLMAP can return ExitCode=0 after registering
                 // only the initial pair. Preserve that model for diagnostics and run the
                 // ordinary mapper against the same saved database/matches when it under-registers.
-                string priorSparse = Path.Combine(workspace, "sparse_pose_prior");
+                string priorSparse = Path.Combine(workspace, "sparse_mapper");
                 string fallbackSparse = Path.Combine(workspace, "sparse_mapper_fallback");
                 foreach (string mapperOutput in new[] { priorSparse, fallbackSparse })
                 {
