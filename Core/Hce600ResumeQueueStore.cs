@@ -67,6 +67,18 @@ namespace ExpertNormCAD.Core
         public List<string> ImagePaths { get; set; } = new();
         public bool RecoveredFromArtifacts { get; set; }
         [JsonIgnore]
+        public int PrimaryFrameCount { get; set; }
+        [JsonIgnore]
+        public int ContextFrameCount { get; set; }
+        [JsonIgnore]
+        public string BlockType { get; set; } = string.Empty;
+        [JsonIgnore]
+        public string WorkspacePath { get; set; } = string.Empty;
+        [JsonIgnore]
+        public string OutputSummary { get; set; } = string.Empty;
+        [JsonIgnore]
+        public string PlannerParameters { get; set; } = string.Empty;
+        [JsonIgnore]
         public string ResumeGuardLabel { get; set; } = "[ОЖИДАЕТ]";
         [JsonIgnore]
         public string ResumeGuardReason { get; set; } = string.Empty;
