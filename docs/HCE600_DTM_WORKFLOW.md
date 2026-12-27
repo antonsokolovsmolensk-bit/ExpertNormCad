@@ -1516,3 +1516,5 @@ RANSAC-ошибка из исходного лога уже устранена �
 
 - Final UI follow-up: the currently selected list row, checked-block set and expanded block details are retained across read-only inventory refreshes. The progress handler marks a block «В работе» from the engine's first `начало обработки блока` message, rather than waiting until COLMAP starts. Non-pooled resume rows continue to display their existing Resume Guard labels.
 - Traffic window sizing: default width 1440 px, minimum 1180×760, resizable with grip; initial layout gives the online journal more width than the video, with a draggable divider.
+
+- Status refinement: manifest state `OVERVIEW` is shown as «Готово» (the block finished with an overview-only result, not an execution error); its stored explanation is displayed as a note rather than mislabeled as an error. `NEEDS_REVIEW` / `FAILED` remain «Ошибка», with Resume Guard disposition kept separate.
