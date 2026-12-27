@@ -111,7 +111,7 @@ public static class Hce600PooledSparseModelQa
         return new Hce600RtkCameraResidualReport(
             cameras.Count,
             rows.Count(x => x.ResidualMeters.HasValue),
-            rows.Count(x => x.Status == "ACCEPT"),
+            rows.Count(x => x.Status == "PASS"),
             rows.Count(x => x.Status == "WARN_KEEP"),
             rows.Count(x => x.ExcludeCandidate),
             rows.Count(x => x.Status == "NO_RTK_KEEP"),
