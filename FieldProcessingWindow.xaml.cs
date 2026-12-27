@@ -897,7 +897,7 @@ namespace ExpertNormCAD
                     : $"Отмечено блоков: {selected} из {_resumeQueue.Blocks.Count}. Обработка будет строго последовательной.";
                 var detailBlock = _resumeQueue.Blocks.FirstOrDefault(x => x.Selected) ?? LstResumeBlocks.SelectedItem as Hce600QueueBlockState;
                 if (TxtPooledBlockDetails != null && _resumeIsPooled && detailBlock != null)
-                    TxtPooledBlockDetails.Text = $"{detailBlock.Key} — {detailBlock.ResumeGuardLabel}{Environment.NewLine}" +
+                    TxtPooledBlockDetails.Text = $"{detailBlock.Key} — {detailBlock.DisplayStatus}{Environment.NewLine}" +
                         $"Тип: {detailBlock.BlockType}; Primary: {detailBlock.PrimaryFrameCount}; Context: {detailBlock.ContextFrameCount}{Environment.NewLine}" +
                         detailBlock.PlannerParameters + Environment.NewLine +
                         "Workspace: " + detailBlock.WorkspacePath + Environment.NewLine +
