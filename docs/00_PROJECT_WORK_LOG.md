@@ -2521,3 +2521,5 @@ Commits: production `e1b4109fcc1f088f9775eae85327d52ae58faca3`; regression `75ec
 - Candidate includes the pooled Global Graph quality-based mapper fallback, safe selected-block Resume and full pooled block inspection UI, plus the online Traffic crossing journal with synchronized event seek/pause, vehicle highlight, axle review and adjustable video/journal split.
 - Build gate: exact-HEAD Unified Windows control build and all HCE600/Traffic regressions must pass. The feature prerelease workflow is configured to publish only after that exact commit is green and the feature branch still points to the same SHA.
 - Stable `main` / `v1.10.56` remain unchanged.
+
+- Status refinement: manifest state `OVERVIEW` is shown as «Готово» (the block finished with an overview-only result, not an execution error); its stored explanation is displayed as a note rather than mislabeled as an error. `NEEDS_REVIEW` / `FAILED` remain «Ошибка», with Resume Guard disposition kept separate.
