@@ -671,6 +671,10 @@ public static partial class Hce600BlockStitchEngine
                     completed++;
                     report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: camera QA unavailable; preserved in OVERVIEW. {cameraQa.Message}");
                 }
+                string existingCleanup = TryCleanupCompletedPooledBlockDatabase(
+                    outputRoot, workspace, inspection.PointCloudPath);
+                if (!string.IsNullOrWhiteSpace(existingCleanup))
+                    report.Add("  Pooled DB cleanup: " + existingCleanup);
                 QueueBlockDiagnostics(cameraQa.Success && cameraQa.CameraAccuracy.Count > 0
                     ? (File.Exists(Path.Combine(resultsRoot, "WORKING", $"pooled_block_{blockNumber:D4}_WORKING.json")) ? "COMPLETED" : "OVERVIEW")
                     : "OVERVIEW", "Existing georeferenced block received a camera QA recheck.");
@@ -1225,6 +1229,13 @@ public static partial class Hce600BlockStitchEngine
                 completed++;
                 string completionMessage = $"{(engineeringEligible ? "WORKING" : "OVERVIEW")}; frames={keys.Length}; controls={georeference.InlierCameraControls}/{georeference.MatchedCameraControls}; RMS EN={georeference.RmsResidual:F3}; RMS H={georeference.RmsHeightResidual:F3}.";
                 report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: {(blockPlan.IsBridge ? "BRIDGE/TIE-ONLY" : "SURFACE")}; {completionMessage}");
+                string databaseCleanup = TryCleanupCompletedPooledBlockDatabase(
+                    outputRoot, workspace, georeferencedPly);
+                if (!string.IsNullOrWhiteSpace(databaseCleanup))
+                {
+                    report.Add("  Pooled DB cleanup: " + databaseCleanup);
+                    progress?.Report($"POOLED {blockNumber}: {databaseCleanup}");
+                }
                 QueueBlockDiagnostics(engineeringEligible ? "COMPLETED" : "OVERVIEW", completionMessage);
             }
             catch (OperationCanceledException)
@@ -1324,4 +1335,53 @@ public static partial class Hce600BlockStitchEngine
         progress?.Report($"Pooled processing finished: {completed} completed, {skipped} skipped, {failed} failed/needs-review.");
         return string.Join(Environment.NewLine, report) + Environment.NewLine + "Report: " + reportPath;
     }
+    /// <summary>
+    /// Removes only the disposable per-block COLMAP database after the canonical,
+    /// georeferenced dense cloud has been verified. The shared Global Graph DB is never eligible.
+    /// </summary>
+    public static string TryCleanupCompletedPooledBlockDatabase(
+        string outputRoot, string blockWorkspace, string verifiedGeoreferencedPly)
+    {
+        try
+        {
+            string root = Path.GetFullPath(outputRoot);
+            string pooledRoot = Path.GetFullPath(Path.Combine(root, "_PROCESS_QUEUE", "POOLED_BLOCKS"));
+            string workspace = Path.GetFullPath(blockWorkspace);
+            string expectedPly = Hce600GeoreferencedBlockCatalog.GetPointCloudPath(workspace);
+            string ply = Path.GetFullPath(verifiedGeoreferencedPly);
+            if (!string.Equals(Path.GetDirectoryName(workspace), pooledRoot, StringComparison.OrdinalIgnoreCase))
+                return "SKIPPED: workspace is not a direct POOLED_BLOCKS child; no files were removed.";
+            if (!ply.Equals(expectedPly, StringComparison.OrdinalIgnoreCase) ||
+                !File.Exists(ply) || new FileInfo(ply).Length < 128)
+                return "SKIPPED: canonical scene_dense_georef.ply is not verified; block database retained.";
+
+            string database = Path.GetFullPath(Path.Combine(workspace, "database.db"));
+            string globalDatabase = Path.GetFullPath(Path.Combine(root, "_IMAGE_TASK_GRAPH", "database.db"));
+            if (database.Equals(globalDatabase, StringComparison.OrdinalIgnoreCase))
+                return "SKIPPED: path resolves to the shared Global Graph database.";
+
+            bool removed = false;
+            if (File.Exists(database))
+            {
+                File.Delete(database);
+                removed = true;
+            }
+            foreach (string sidecar in new[] { database + "-wal", database + "-shm" })
+            {
+                if (File.Exists(sidecar))
+                {
+                    File.Delete(sidecar);
+                    removed = true;
+                }
+            }
+            return removed
+                ? "SUCCESS: disposable block database.db and any -wal/-shm sidecars removed; shared _IMAGE_TASK_GRAPH/database.db and dense results preserved."
+                : "OK: no disposable block database or SQLite sidecars remained; shared database and dense results preserved.";
+        }
+        catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+        {
+            return "WARNING: could not remove disposable block database/sidecars; block results remain valid and files were not force-deleted. " + ex.Message;
+        }
+    }
+
 }

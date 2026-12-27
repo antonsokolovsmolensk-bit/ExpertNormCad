@@ -2539,3 +2539,8 @@ Commits: production `e1b4109fcc1f088f9775eae85327d52ae58faca3`; regression `75ec
 - Status: code and regression changes committed to feature/3d-cloud-pooled-recovery-20261223; Windows exact-HEAD CI and a new control prerelease are still pending. No changes to main or stable v1.10.56.
 
 - CI correction note: exact-HEAD Windows run #3559 successfully built ExpertNormCAD and passed raster preservation regression, then HCE600 regression compilation exposed a duplicate declaration of TestPooledModelAlignerReferenceExport in the regression source. Removed the duplicate declaration; this was a test-source issue, not an application compile failure. A new exact-HEAD Windows CI run is required before publication.
+
+
+## 2026-12-27 — Reduce pooled block workspace disk usage
+
+Added a post-success cleanup policy for disposable per-block COLMAP databases. Once a block has a verified canonical `scene_dense_georef.ply` and successful georeferenced QA/catalog processing, the runner removes only the active workspace's `database.db` plus `-wal` and `-shm` sidecars. The shared `_IMAGE_TASK_GRAPH/database.db` is explicitly protected. Incomplete/failed/interrupted blocks retain their databases for Resume. Cleanup failures are non-fatal warnings so completed 3D products remain valid. Added regression coverage for sidecar deletion, preservation of the shared DB and PLY, and retention when the georeferenced PLY is absent. Windows CI/build verification is pending for the final commit.

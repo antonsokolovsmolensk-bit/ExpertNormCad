@@ -14,6 +14,7 @@ public static class Hce600GlobalGraphRegression
     public static void Run(string root)
     {
         TestSqliteBackupWithUnicodePathAndMissingDestinationDirectory(root);
+        TestCompletedPooledBlockDatabaseCleanup(root);
         Require(Hce600LaptopComputePolicy.ClampColmapThreads(8) == 6 &&
             Hce600LaptopComputePolicy.ClampColmapThreads(12) == 6,
             "Laptop Safe must cap COLMAP worker threads at six even when callers request more.");
@@ -1365,6 +1366,46 @@ CREATE TABLE descriptors(image_id INTEGER PRIMARY KEY, rows INTEGER NOT NULL);";
         using var copy = new SqliteConnection(read.ToString()); copy.Open(); using var verify = copy.CreateCommand(); verify.CommandText = "SELECT value FROM backup_probe;";
         Require(string.Equals(verify.ExecuteScalar() as string, "кириллица и пробелы", StringComparison.Ordinal), "Copied database must preserve contents on Cyrillic path with spaces.");
     }
+    private static void TestCompletedPooledBlockDatabaseCleanup(string root)
+    {
+        string outputRoot = Path.Combine(root, "pooled-db-cleanup-regression");
+        string pooledRoot = Path.Combine(outputRoot, "_PROCESS_QUEUE", "POOLED_BLOCKS");
+        string workspace = Path.Combine(pooledRoot, "block-001");
+        string openMvs = Path.Combine(workspace, "openmvs");
+        Directory.CreateDirectory(openMvs);
+        string blockDb = Path.Combine(workspace, "database.db");
+        string wal = blockDb + "-wal";
+        string shm = blockDb + "-shm";
+        string globalDb = Path.Combine(outputRoot, "_IMAGE_TASK_GRAPH", "database.db");
+        Directory.CreateDirectory(Path.GetDirectoryName(globalDb)!);
+        File.WriteAllBytes(blockDb, new byte[] { 1, 2, 3, 4 });
+        File.WriteAllBytes(wal, new byte[] { 5, 6 });
+        File.WriteAllBytes(shm, new byte[] { 7, 8 });
+        byte[] globalBytes = { 9, 8, 7, 6, 5 };
+        File.WriteAllBytes(globalDb, globalBytes);
+        string ply = Path.Combine(openMvs, "scene_dense_georef.ply");
+        File.WriteAllText(ply, "ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n");
+
+        string result = Hce600BlockStitchEngine.TryCleanupCompletedPooledBlockDatabase(
+            outputRoot, workspace, ply);
+        Require(result.Contains("SUCCESS", StringComparison.Ordinal) &&
+            !File.Exists(blockDb) && !File.Exists(wal) && !File.Exists(shm),
+            "A completed pooled block must remove its disposable database.db and SQLite WAL/SHM sidecars.");
+        Require(File.Exists(ply) && File.Exists(globalDb) &&
+            globalBytes.SequenceEqual(File.ReadAllBytes(globalDb)),
+            "Pooled DB cleanup must preserve the verified georeferenced PLY and the shared Global Graph database byte-for-byte.");
+
+        string retainedWorkspace = Path.Combine(pooledRoot, "block-002");
+        Directory.CreateDirectory(Path.Combine(retainedWorkspace, "openmvs"));
+        string retainedDb = Path.Combine(retainedWorkspace, "database.db");
+        File.WriteAllBytes(retainedDb, new byte[] { 4, 3, 2, 1 });
+        string missingPly = Path.Combine(retainedWorkspace, "openmvs", "scene_dense_georef.ply");
+        _ = Hce600BlockStitchEngine.TryCleanupCompletedPooledBlockDatabase(
+            outputRoot, retainedWorkspace, missingPly);
+        Require(File.Exists(retainedDb),
+            "An incomplete block without a verified scene_dense_georef.ply must retain its database for Resume.");
+    }
+
     private static void Require(bool condition, string message)
     {
         if (!condition) throw new InvalidOperationException(message);

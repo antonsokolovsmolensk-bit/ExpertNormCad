@@ -10390,3 +10390,8 @@ Resume: источник COLMAP должен оставаться read-only; д�
 - Regression coverage asserts the Ground HCE600 mapper flags, post-mapper Cartesian Sim3 aligner flags, and export of only registered camera references with exact namespaced image IDs. Windows CI on the exact feature-branch HEAD is required before control prerelease publication. main / v1.10.56 remain untouched.
 
 Control packaging gate: this HCE600 free-frame SfM / RTK Sim3 change is a control prerelease candidate only after green exact-HEAD Unified Windows control build; stable main/v1.10.56 remains unchanged.
+
+
+## Pooled COLMAP workspace database retention policy (2026-12-27)
+
+A per-block `POOLED_BLOCKS/<BlockId>/database.db` is disposable only after the canonical `openmvs/scene_dense_georef.ply` has been produced and verified (present, at least 128 bytes) and the block's georeferenced QA/catalog work has succeeded. At that point the block runner removes that workspace's `database.db`, `database.db-wal`, and `database.db-shm`. The shared `_IMAGE_TASK_GRAPH/database.db` is never a cleanup target and must remain byte-for-byte untouched. Interrupted, failed, incomplete, or not-yet-georeferenced blocks retain their local DB and sidecars for pooled Resume. Cleanup is best-effort: a file lock or access error is reported as a warning and does not invalidate the already verified 3D result. Regression coverage verifies cleanup, sidecar removal, global DB immutability, PLY preservation, and retention for incomplete blocks.
