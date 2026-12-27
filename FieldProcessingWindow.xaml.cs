@@ -1178,10 +1178,14 @@ namespace ExpertNormCAD
             {
                 try
                 {
+                    string? selectedKey = (LstResumeBlocks.SelectedItem as Hce600QueueBlockState)?.Key;
                     var pooled = Hce600PooledResumeInspection.Inspect(_resumeOutputRoot);
                     _resumeQueue = pooled.Queue;
                     LstResumeBlocks.ItemsSource = null;
                     LstResumeBlocks.ItemsSource = pooled.Queue.Blocks;
+                    if (!string.IsNullOrWhiteSpace(selectedKey))
+                        LstResumeBlocks.SelectedItem = pooled.Queue.Blocks.FirstOrDefault(x =>
+                            string.Equals(x.Key, selectedKey, StringComparison.OrdinalIgnoreCase));
                     return;
                 }
                 catch (Exception ex)
