@@ -2514,3 +2514,10 @@ Commits: production `e1b4109fcc1f088f9775eae85327d52ae58faca3`; regression `75ec
 
 - Final UI follow-up: the currently selected list row, checked-block set and expanded block details are retained across read-only inventory refreshes. The progress handler marks a block «В работе» from the engine's first `начало обработки блока` message, rather than waiting until COLMAP starts. Non-pooled resume rows continue to display their existing Resume Guard labels.
 - Traffic window sizing: default width 1440 px, minimum 1180×760, resizable with grip; initial layout gives the online journal more width than the video, with a draggable divider.
+
+
+## 27.12.2026 — control prerelease candidate
+
+- Candidate includes the pooled Global Graph quality-based mapper fallback, safe selected-block Resume and full pooled block inspection UI, plus the online Traffic crossing journal with synchronized event seek/pause, vehicle highlight, axle review and adjustable video/journal split.
+- Build gate: exact-HEAD Unified Windows control build and all HCE600/Traffic regressions must pass. The feature prerelease workflow is configured to publish only after that exact commit is green and the feature branch still points to the same SHA.
+- Stable `main` / `v1.10.56` remain unchanged.
