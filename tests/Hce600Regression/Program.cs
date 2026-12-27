@@ -621,7 +621,7 @@ end_header
 -11 0 10 255 0 0
 21 0 10 0 0 255
 """, new UTF8Encoding(false));
-    var guardCameras = new[] { cameras[0], cameras[1] with { Easting = 10, Northing = 0 } };
+    var guardCameras = new[] { cameras[0], cameras[1] with { Easting = 14, Northing = 0 } };
     var guardSplit = Hce600PooledZoneSplitter.Split(guardSource,
         Path.Combine(root, "zone-guard", "working.ply"),
         Path.Combine(root, "zone-guard", "overview.ply"), guardCameras);
