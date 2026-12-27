@@ -77,6 +77,7 @@ try
     TestHce600SpatialSequenceMatcher(root);
     TestHce600PooledPlanner(root);
     TestHce600PooledOverviewLayer(root);
+    TestHce600RtkResidualPolicy(root);
     TestHce600PooledFrameNamespace(root);
     TestHce600PooledGeoreferenceEndToEnd(root);
     TestHce600PooledZoneSplitter(root);
@@ -376,6 +377,32 @@ static void TestHce600PooledOverviewLayer(string root)
             !metadata.GetProperty("engineeringDtmEligible").GetBoolean() &&
             metadata.GetProperty("coordinateStatus").GetString() == "COLMAP_LOCAL_UNREGISTERED",
         "Overview metadata must explicitly prohibit engineering DTM use and disclose local coordinate status.");
+    string anchorCandidate = Hce600PooledAnchorCandidateLayer.Save(
+        Path.Combine(root, "pooled-results"), source, 8, "POOL/TEST/anchor_0008",
+        registeredCameras: 120, availableRtkControls: 3,
+        meanReprojectionErrorPixels: 0.72,
+        reason: "Sparse geometry is coherent but requires benchmark/anchor placement.");
+    string anchorMetadataPath = Path.ChangeExtension(anchorCandidate, ".json");
+    using (var anchorDocument = JsonDocument.Parse(File.ReadAllText(anchorMetadataPath)))
+    {
+        JsonElement anchor = anchorDocument.RootElement;
+        Require(File.Exists(anchorCandidate) &&
+                anchor.GetProperty("layerName").GetString() == "ANCHOR_CANDIDATE" &&
+                anchor.GetProperty("displayLabel").GetString() == "Требует посадки на опорные точки / реперы" &&
+                anchor.GetProperty("requiresSurveyAnchors").GetBoolean() &&
+                !anchor.GetProperty("engineeringDtmEligible").GetBoolean() &&
+                anchor.GetProperty("meanReprojectionErrorPixels").GetDouble() < 1.0,
+            "Anchor-candidate product must be physically saved, explicitly labelled and excluded from engineering DTM.");
+    }
+    bool badAnchorRejected = false;
+    try
+    {
+        Hce600PooledAnchorCandidateLayer.Save(Path.Combine(root, "pooled-results"), source, 9,
+            "POOL/TEST/bad_anchor", 100, 4, 1.2, "Bad internal geometry.");
+    }
+    catch (ArgumentOutOfRangeException) { badAnchorRejected = true; }
+    Require(badAnchorRejected, "Anchor candidates must require mean reprojection error strictly below 1 pixel.");
+
     string dxf = Hce600PooledOverviewExporter.ExportDxf(saved, Path.Combine(root, "overview-export.dxf"),
         "POOL/TEST/block_0007", "COLMAP_LOCAL_UNREGISTERED");
     Require(File.Exists(dxf) && File.ReadAllText(dxf).Contains(Hce600PooledOverviewExporter.LayerName) &&
@@ -388,6 +415,75 @@ static void TestHce600PooledOverviewLayer(string root)
             File.ReadAllText(mif.MidPath, Encoding.GetEncoding(1251)).Contains("\"NO\"") &&
             File.Exists(mif.MifPath + ".json"),
         "MapInfo export must preserve point XYZ/attributes in a separate OVERVIEW table marked DTM_ELIGIBLE=NO.");
+}
+
+
+static void TestHce600RtkResidualPolicy(string root)
+{
+    Require(Hce600PooledSparseModelQa.ClassifyResidual(0.05, 0.08) == "PASS",
+        "RTK PASS boundary must include 5 cm plan and 8 cm height.");
+    Require(Hce600PooledSparseModelQa.ClassifyResidual(0.075, 0.09) == "WARN_KEEP" &&
+            Hce600PooledSparseModelQa.ClassifyResidual(0.10, 0.10) == "WARN_KEEP",
+        "RTK 5–10 cm plan and 8–10 cm height residuals must remain as WARN.");
+    Require(Hce600PooledSparseModelQa.ClassifyResidual(0.100001, 0.02) == "REJECT" &&
+            Hce600PooledSparseModelQa.ClassifyResidual(0.02, 0.100001) == "REJECT",
+        "Any plan or height residual above 10 cm must be rejected.");
+
+    string task = Path.Combine(root, "rtk-policy-task");
+    Directory.CreateDirectory(task);
+    var frames = new List<Hce600PooledBlockPlanner.Frame>();
+    for (int i = 0; i < 5; i++)
+    {
+        string image = Path.Combine(task, $"rtk_{i:D2}.jpg");
+        File.WriteAllBytes(image, new byte[] { (byte)(i + 1), 2, 3 });
+        frames.Add(new Hce600PooledBlockPlanner.Frame("RTKPolicy", $"rtk_{i:D2}.jpg",
+            image, "BASE", "SHIFT", 100, 200, 10, i * 2.0, "CALIBRATION-RTK"));
+    }
+    var frameNamespace = Hce600PooledFrameNamespace.Create(frames);
+    var controls = new Dictionary<string, Hce600PooledFrameNamespace.LocalControl>(StringComparer.OrdinalIgnoreCase);
+    foreach (var binding in frameNamespace.Bindings.Take(4))
+        controls[binding.FrameKey] = new Hce600PooledFrameNamespace.LocalControl(
+            binding.FrameKey, 100, 200, 10, 0, 1);
+
+    var residuals = new[]
+    {
+        new Hce600ColmapCameraCenter(frameNamespace.Bindings[0].ColmapImageName, 100.03, 200.04, 10.08),
+        new Hce600ColmapCameraCenter(frameNamespace.Bindings[1].ColmapImageName, 100.045, 200.060, 10.09),
+        new Hce600ColmapCameraCenter(frameNamespace.Bindings[2].ColmapImageName, 100.1001, 200, 10.02),
+        new Hce600ColmapCameraCenter(frameNamespace.Bindings[3].ColmapImageName, 100.02, 200, 10.1001),
+        new Hce600ColmapCameraCenter(frameNamespace.Bindings[4].ColmapImageName, 100, 200, 10)
+    };
+    var report = Hce600PooledSparseModelQa.BuildResidualReport(residuals, frameNamespace, controls);
+    Require(report.Accepted == 1 && report.WarningKept == 1 &&
+            report.ExclusionCandidates == 2 && report.WithoutRtk == 1,
+        "RTK report must separately count PASS, WARN, REJECT and cameras without RTK.");
+    Require(report.Rows[0].Status == "PASS" &&
+            report.Rows[1].Status == "WARN_KEEP" &&
+            report.Rows[2].Status == "REJECT" &&
+            report.Rows[3].Status == "REJECT" &&
+            report.Rows[4].Status == "NO_RTK_KEEP",
+        "RTK report must classify plan and height residuals independently and keep missing controls.");
+    Require(Math.Abs(report.Rows[1].PlanResidualMeters!.Value - 0.075) < 1e-9 &&
+            Math.Abs(report.Rows[1].HeightResidualMeters!.Value - 0.09) < 1e-9,
+        "RTK report must preserve separate planimetric and height residual values.");
+
+    string csv = Path.Combine(root, "rtk-policy.csv");
+    string json = Path.Combine(root, "rtk-policy.json");
+    string excluded = Path.Combine(root, "rtk-policy-image-deleter.txt");
+    Hce600PooledSparseModelQa.WriteResidualReports(report, csv, json, excluded);
+    string csvText = File.ReadAllText(csv);
+    string excludedText = File.ReadAllText(excluded);
+    using var jsonDocument = JsonDocument.Parse(File.ReadAllText(json));
+    Require(csvText.Contains("Residual_Plan_m") && csvText.Contains("Residual_Height_m") &&
+            csvText.Contains("WARN_KEEP") && csvText.Contains("REJECT") &&
+            excludedText.Contains(frameNamespace.Bindings[2].ColmapImageName) &&
+            excludedText.Contains(frameNamespace.Bindings[3].ColmapImageName) &&
+            !excludedText.Contains(frameNamespace.Bindings[1].ColmapImageName) &&
+            !excludedText.Contains(frameNamespace.Bindings[4].ColmapImageName),
+        "CSV/JSON and image_deleter list must expose WARN, reject only >10 cm, and preserve cameras without RTK.");
+    Require(jsonDocument.RootElement.GetProperty("thresholdsMeters").GetProperty("planPassAtOrBelow").GetDouble() == 0.05 &&
+            jsonDocument.RootElement.GetProperty("thresholdsMeters").GetProperty("heightPassAtOrBelow").GetDouble() == 0.08,
+        "RTK JSON report must declare the centimetre-level PASS thresholds.");
 }
 
 static void TestHce600PooledFrameNamespace(string root)
