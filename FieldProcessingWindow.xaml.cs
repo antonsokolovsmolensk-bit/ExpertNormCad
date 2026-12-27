@@ -891,9 +891,21 @@ namespace ExpertNormCAD
             BtnGeoreferenceExistingDenseBlock.IsEnabled = ready && !_resumeIsPooled && selected == 1;
             BtnAssembleHce600UnifiedScene.IsEnabled = ready && !_resumeIsPooled && (_resumeQueue?.Blocks.Count ?? 0) >= 2;
             if (_resumeQueue != null)
+            {
                 TxtResumeStatus.Text = selected == 0
                     ? "Отметьте от 1 до всех блоков. Пакетный запуск идёт последовательно; готовые геопривязанные результаты пропускаются только после Resume Guard."
                     : $"Отмечено блоков: {selected} из {_resumeQueue.Blocks.Count}. Обработка будет строго последовательной.";
+                var detailBlock = _resumeQueue.Blocks.FirstOrDefault(x => x.Selected) ?? LstResumeBlocks.SelectedItem as Hce600QueueBlockState;
+                if (TxtPooledBlockDetails != null && _resumeIsPooled && detailBlock != null)
+                    TxtPooledBlockDetails.Text = $"{detailBlock.Key} — {detailBlock.ResumeGuardLabel}{Environment.NewLine}" +
+                        $"Тип: {detailBlock.BlockType}; Primary: {detailBlock.PrimaryFrameCount}; Context: {detailBlock.ContextFrameCount}{Environment.NewLine}" +
+                        detailBlock.PlannerParameters + Environment.NewLine +
+                        "Workspace: " + detailBlock.WorkspacePath + Environment.NewLine +
+                        "Выходы: " + detailBlock.OutputSummary + Environment.NewLine +
+                        (string.IsNullOrWhiteSpace(detailBlock.Error) ? detailBlock.ResumeGuardReason : "Ошибка: " + detailBlock.Error + Environment.NewLine + detailBlock.ResumeGuardReason);
+                else if (TxtPooledBlockDetails != null && !_resumeIsPooled)
+                    TxtPooledBlockDetails.Text = "Для pooled-блоков здесь отображаются Primary/Context, параметры, workspace, выходы и ошибки.";
+            }
         }
 
         private void BtnSelectAllResumeBlocks_Click(object sender, RoutedEventArgs e)
