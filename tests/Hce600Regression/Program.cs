@@ -1239,6 +1239,19 @@ static void TestPlyPointCloudReader(string root)
         writer.Write(Encoding.ASCII.GetBytes(largeHeader));
         writer.Write(1.25f); writer.Write(2.5f); writer.Write(3.75f);
     }
+    string sim3TransformPath = Path.Combine(root, "colmap-sim3-transform.txt");
+    string sim3PlyPath = Path.Combine(root, "colmap-sim3-transformed.ply");
+    File.WriteAllText(sim3TransformPath, "2 1 0 0 0 10 20 30", Encoding.ASCII);
+    Hce600ColmapGeoreference.TransformPlyWithColmapSim3(
+        largeCoordinateInput, sim3PlyPath, sim3TransformPath);
+    var sim3Vertices = new List<PlyPointCloudReader.Vertex>();
+    PlyPointCloudReader.ReadVertices(sim3PlyPath, sim3Vertices.Add);
+    Require(sim3Vertices.Count == 1 &&
+            Math.Abs(sim3Vertices[0].X - 12.5) < 1e-8 &&
+            Math.Abs(sim3Vertices[0].Y - 25.0) < 1e-8 &&
+            Math.Abs(sim3Vertices[0].Z - 37.5) < 1e-8,
+        "COLMAP Sim3 transform file must apply scale and translation to the preserved local dense PLY.");
+
     const double largeE = 400000.123456789;
     const double largeN = 4700000.987654321;
     const double largeH = 125.123456789;
