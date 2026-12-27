@@ -1237,6 +1237,8 @@ public static partial class Hce600BlockStitchEngine
                     report.Add("  Local dense fallback: scene_dense.ply сохранён и зарегистрирован в обзорных продуктах до Sim3/RTK.");
                     progress?.Report($"POOLED {blockNumber}: локальное scene_dense.ply сохранено до геопривязки.");
                 }
+                if (groundRelativeMapper)
+                {
                     // Export the unaligned model only to obtain the exact registered image names.
                     string preAlignTxt = Path.Combine(workspace, "sparse_txt_pre_alignment");
                     // If image_registrator added no cameras, selectedModel is still the untouched
