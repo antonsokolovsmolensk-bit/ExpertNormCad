@@ -10403,3 +10403,6 @@ For GroundHce600 pooled blocks, the Sim3 output is retained as immutable `sparse
 
 
 Pooled Resume preflight is performed before expensive auto-processing: it reads the existing v2 manifest and resolves the matching `POOLED_BLOCKS` workspace, repopulating the visible block list with stable keys, Primary/Context counts and saved states. The inspection is read-only; regression coverage verifies the visible queue data and byte-for-byte manifest preservation.
+
+
+Database cleanup also scans prior versioned `<BlockId>_RUN_*` workspaces for the same block, but only removes a database when that workspace's own georeferenced PLY and QA manifest pass catalog inspection. Resume inspection recognizes both `sparse_aligned_full` and `sparse_openmvs_filtered` after block DB cleanup, and reports saved `SKIPPED*` states as `Пропущен`.

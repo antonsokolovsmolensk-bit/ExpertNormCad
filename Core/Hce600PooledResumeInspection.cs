@@ -47,6 +47,8 @@ public static class Hce600PooledResumeInspection
             string database = Path.Combine(workspace, "database.db");
             string sparse = Path.Combine(workspace, "sparse");
             string sparseTxt = Path.Combine(workspace, "sparse_txt", "images.txt");
+            string alignedFull = Path.Combine(workspace, "sparse_aligned_full");
+            string filteredSparse = Path.Combine(workspace, "sparse_openmvs_filtered");
             string denseImages = Path.Combine(workspace, "colmap_dense", "images");
             string scene = Path.Combine(workspace, "openmvs", "scene.mvs");
             string densePly = Path.Combine(workspace, "openmvs", "scene_dense.ply");
@@ -57,12 +59,14 @@ public static class Hce600PooledResumeInspection
                 File.Exists(Path.Combine(d, "images.bin")) &&
                 File.Exists(Path.Combine(d, "cameras.bin")) &&
                 File.Exists(Path.Combine(d, "points3D.bin")));
+            bool hasAlignedFull = HasSparseModel(alignedFull);
+            bool hasFilteredSparse = HasSparseModel(filteredSparse);
             bool hasSparseText = File.Exists(sparseTxt) && new FileInfo(sparseTxt).Length > 0;
             bool hasColmapDense = Directory.Exists(denseImages) && Directory.EnumerateFiles(denseImages).Any();
             bool hasScene = File.Exists(scene) && new FileInfo(scene).Length > 0;
             bool hasDense = File.Exists(densePly) && new FileInfo(densePly).Length >= 128;
 
-            if (hasDatabase || hasSparse || hasSparseText || hasColmapDense) colmapReady++;
+            if (hasDatabase || hasSparse || hasAlignedFull || hasFilteredSparse || hasSparseText || hasColmapDense) colmapReady++;
             if (hasScene) openMvsReady++;
             if (hasDense) denseReady++;
             if (georef.IsReady) georefReady++;
@@ -75,6 +79,7 @@ public static class Hce600PooledResumeInspection
             string savedStatus = savedState?.Status ?? "PENDING";
             string displayStatus = string.Equals(savedStatus, "RUNNING", StringComparison.OrdinalIgnoreCase) ? "[В работе]"
                 : totalFrames < 6 ? "[Пропущен <6 кадров]"
+                : savedStatus.StartsWith("SKIPPED", StringComparison.OrdinalIgnoreCase) ? "[Пропущен]"
                 : needsReview ? "[Ошибка]"
                 : georef.IsReady || string.Equals(savedStatus, "COMPLETED", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(savedStatus, "OVERVIEW", StringComparison.OrdinalIgnoreCase) ? "[Готово]"
@@ -82,7 +87,10 @@ public static class Hce600PooledResumeInspection
             // Keep the execution guard disposition separate from the human-readable queue status.
             // NEEDS_REVIEW with an existing dense product must remain eligible for georeference recovery.
             string resumeLabel = georef.IsReady ? "[ГОТОВ]" : hasDense || needsReview ? "[ДОПРИВЯЗКА]" : "[ПРОДОЛЖИТЬ]";
-            string outputs = $"database.db={(hasDatabase ? database : "нет")}; sparse={(hasSparse ? sparse : hasSparseText ? sparseTxt : "нет")}; " +
+            string sparseOutput = hasFilteredSparse ? filteredSparse : hasAlignedFull ? alignedFull :
+                hasSparse ? sparse : hasSparseText ? sparseTxt : "нет";
+            string outputs = $"database.db={(hasDatabase ? database : "нет")}; sparse={sparseOutput}; " +
+                $"sparse_aligned_full={(hasAlignedFull ? alignedFull : "нет")}; sparse_openmvs_filtered={(hasFilteredSparse ? filteredSparse : "нет")}; " +
                 $"undistorted={(hasColmapDense ? denseImages : "нет")}; scene.mvs={(hasScene ? scene : "нет")}; " +
                 $"dense.ply={(hasDense ? densePly : "нет")}; georef QA={(georef.IsReady ? "PASS" : "нет")}";
             string planner = $"Ярус H={block.HeightLayer}; yaw sector={block.YawSector}; cell E/N={block.CellE}/{block.CellN}; " +
@@ -121,4 +129,10 @@ public static class Hce600PooledResumeInspection
 
         return new Result(manifest, queue, colmapReady, openMvsReady, denseReady, georefReady);
     }
+
+    private static bool HasSparseModel(string path) =>
+        Directory.Exists(path) &&
+        File.Exists(Path.Combine(path, "images.bin")) &&
+        File.Exists(Path.Combine(path, "cameras.bin")) &&
+        File.Exists(Path.Combine(path, "points3D.bin"));
 }

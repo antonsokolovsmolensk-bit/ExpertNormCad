@@ -1477,8 +1477,12 @@ CREATE TABLE descriptors(image_id INTEGER PRIMARY KEY, rows INTEGER NOT NULL);";
             imageLines.Add(string.Empty); // COLMAP 2D observations row
         }
         File.WriteAllLines(fullImages, imageLines);
-        File.WriteAllLines(fullPoints, Enumerable.Range(1, 5).Select(i =>
-            $"{i} 0 0 0 255 255 255 0 {i} 0 {i + 1} 0"));
+        File.WriteAllLines(fullPoints, Enumerable.Range(1, 6).Select(i =>
+        {
+            int imageA = i == 6 ? 1 : i;
+            int imageB = i == 6 ? 6 : i + 1;
+            return $"{i} 0 0 0 255 255 255 0 {imageA} 0 {imageB} 0";
+        }));
         File.Copy(fullImages, filteredImages, overwrite: true);
         File.Copy(fullPoints, filteredPoints, overwrite: true);
         var intact = Hce600PooledSparseModelQa.EvaluateFilteredModel(
@@ -1515,6 +1519,14 @@ CREATE TABLE descriptors(image_id INTEGER PRIMARY KEY, rows INTEGER NOT NULL);";
             Array.Empty<string>());
         Hce600PooledManifestStore.SaveNew(outputRoot, plan);
         Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockKey, "RUNNING", "fixture running");
+        string workspace = Hce600BlockStitchEngine.ResolvePooledBlockWorkspacePath(
+            outputRoot, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes(blockKey)))[..16]);
+        string alignedModel = Path.Combine(workspace, "sparse_aligned_full");
+        Directory.CreateDirectory(alignedModel);
+        File.WriteAllBytes(Path.Combine(alignedModel, "images.bin"), new byte[] { 1, 2, 3 });
+        File.WriteAllBytes(Path.Combine(alignedModel, "cameras.bin"), new byte[] { 1, 2, 3 });
+        File.WriteAllBytes(Path.Combine(alignedModel, "points3D.bin"), new byte[] { 1, 2, 3 });
         string manifestPath = Hce600PooledManifestStore.GetPath(outputRoot);
         byte[] manifestBefore = File.ReadAllBytes(manifestPath);
 
@@ -1523,7 +1535,9 @@ CREATE TABLE descriptors(image_id INTEGER PRIMARY KEY, rows INTEGER NOT NULL);";
             inspection.Queue.Blocks[0].Key == blockKey &&
             inspection.Queue.Blocks[0].PrimaryFrameCount == 2 &&
             inspection.Queue.Blocks[0].ContextFrameCount == 1 &&
-            inspection.Queue.Blocks[0].DisplayStatus == "[В работе]",
+            inspection.Queue.Blocks[0].DisplayStatus == "[В работе]" &&
+            inspection.ColmapReady == 1 &&
+            inspection.Queue.Blocks[0].OutputSummary.Contains("sparse_aligned_full", StringComparison.Ordinal),
             "Pooled preflight must repopulate the block list with the saved stable key, Primary/Context counts and RUNNING status.");
         Require(manifestBefore.SequenceEqual(File.ReadAllBytes(manifestPath)),
             "Pooled preflight list inspection must be read-only and must not rewrite the saved manifest.");
