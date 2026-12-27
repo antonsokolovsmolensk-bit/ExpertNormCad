@@ -738,6 +738,7 @@ static void TestHce600PooledResumeInspection(string root)
         "Pooled read-only inspection must report COLMAP, OpenMVS scene and dense PLY stage readiness independently.");
     Require(inspection.Queue.Blocks[0].Key == key &&
         inspection.Queue.Blocks[0].ResumeGuardReason.Contains("DENSE ГОТОВ", StringComparison.Ordinal) &&
+        inspection.Queue.Blocks[0].DisplayStatus == "[Ошибка]" &&
         inspection.Queue.Blocks[0].ResumeGuardLabel == "[ДОПРИВЯЗКА]" &&
         inspection.Queue.Blocks[0].Error!.Contains("Synthetic regression", StringComparison.Ordinal),
         "Pooled inspection must expose saved NEEDS_REVIEW blocks as [ДОПРИВЯЗКА] with the stored reason.");
