@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace ExpertNormCAD.Core;
 
@@ -27,6 +28,27 @@ public sealed class TrafficGateCrossingDetector
             throw new ArgumentOutOfRangeException(nameof(minimumSpeedPixelsPerSecond));
         _hysteresisPixels = hysteresisPixels;
         _minimumSpeedPixelsPerSecond = minimumSpeedPixelsPerSecond;
+    }
+
+    /// <summary>
+    /// Moves remembered track positions and recent crossing coordinates into the current
+    /// frame coordinate system before testing this frame's vehicle observations.
+    /// </summary>
+    public void ApplyFrameTransform(TrafficAffineTransform transform)
+    {
+        if (transform == TrafficAffineTransform.Identity) return;
+        foreach (string key in _states.Keys.ToArray())
+        {
+            var state = _states[key];
+            var point = transform.Apply(state.X, state.Y);
+            _states[key] = state with { X = point.X, Y = point.Y };
+        }
+        foreach (string key in _recentCrossings.Keys.ToArray())
+        {
+            var recent = _recentCrossings[key];
+            var point = transform.Apply(recent.X, recent.Y);
+            _recentCrossings[key] = recent with { X = point.X, Y = point.Y };
+        }
     }
 
     public TrafficGateCrossingEvent? Observe(

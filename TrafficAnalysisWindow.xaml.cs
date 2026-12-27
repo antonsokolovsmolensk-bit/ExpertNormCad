@@ -754,6 +754,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                     var cameraMotion = cameraStabilizer.Update(bgr, tracked.Select(t => t.Box).ToArray());
                     if (cameraMotion.Applied)
                     {
+                        gateDetector.ApplyFrameTransform(cameraMotion.Transform);
                         foreach (var gateDefinition in _gates)
                             if (gateDefinition.CurrentFrameGate.HasValue)
                                 gateDefinition.CurrentFrameGate = cameraMotion.Transform.Apply(gateDefinition.CurrentFrameGate.Value);

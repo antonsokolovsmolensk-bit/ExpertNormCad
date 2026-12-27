@@ -642,6 +642,21 @@ try
             "The traffic gate was not translated with the background when the camera shifted.");
     }
 
+    var stabilizedGateDetector = new TrafficGateCrossingDetector(hysteresisPixels: 1, minimumSpeedPixelsPerSecond: 0.1);
+    var staticRoadGate = new TrafficGate(0, 150, 300, 150);
+    TrafficTrackedObject RoadTrack(double y) => new("CAMERA-SHAKE-TRACK",
+        new TrafficBoundingBox(90, y - 10, 110, y + 10), .9, 2, "car", 1);
+    Require(stabilizedGateDetector.Observe("STABLE", staticRoadGate, RoadTrack(140), 0) is null,
+        "A vehicle above the gate must not be counted before crossing.");
+    var cameraShift = new TrafficAffineTransform(1, 0, 0, 0, 1, 10);
+    stabilizedGateDetector.ApplyFrameTransform(cameraShift);
+    var movedGate = cameraShift.Apply(staticRoadGate);
+    Require(stabilizedGateDetector.Observe("STABLE", movedGate, RoadTrack(150), 1) is null,
+        "A camera shift with the vehicle stationary relative to the road must not create a false crossing.");
+    var actualCrossing = stabilizedGateDetector.Observe("STABLE", movedGate, RoadTrack(170), 2);
+    Require(actualCrossing != null && Math.Abs(actualCrossing.TimestampSeconds - 1) < 1e-6,
+        "A real vehicle crossing after camera-motion compensation was not detected at the corrected intersection time.");
+
     // Paired gate: the same TrackId and normalized direction confirms a passage; an unmatched detection remains review-only.
     var pairReconciler = new TrafficPairedGateReconciler(new TrafficGatePairSettings("MAIN", "CONTROL", 0.2, 30));
     var mainPassage = new TrafficGateCrossingEvent("MAIN", "T-25", TrafficCrossingDirection.Forward,
