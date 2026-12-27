@@ -346,7 +346,8 @@ static void TestHce600PooledOverviewLayer(string root)
     Require(Hce600PooledOverviewLayer.IsEngineeringEligible(6, 0.05, 0.099),
         "A six-control block within the vertical engineering tolerance should be eligible.");
     Require(!Hce600PooledOverviewLayer.IsEngineeringEligible(5, 0.01, 0.01) &&
-            !Hce600PooledOverviewLayer.IsEngineeringEligible(8, 0.05, 0.101) &&\n            !Hce600PooledOverviewLayer.IsEngineeringEligible(8, 0.101, 0.05) &&
+            !Hce600PooledOverviewLayer.IsEngineeringEligible(8, 0.05, 0.101) &&
+            !Hce600PooledOverviewLayer.IsEngineeringEligible(8, 0.101, 0.05) &&
             !Hce600PooledOverviewLayer.IsEngineeringEligible(8, double.NaN, 0.01),
         "Insufficient controls, excessive vertical RMS or invalid metrics must be excluded from engineering DTM.");
     string source = Path.Combine(root, "overview-source.ply");
