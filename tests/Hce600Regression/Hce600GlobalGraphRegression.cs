@@ -1384,7 +1384,7 @@ CREATE TABLE descriptors(image_id INTEGER PRIMARY KEY, rows INTEGER NOT NULL);";
         byte[] globalBytes = { 9, 8, 7, 6, 5 };
         File.WriteAllBytes(globalDb, globalBytes);
         string ply = Path.Combine(openMvs, "scene_dense_georef.ply");
-        File.WriteAllText(ply, "ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n");
+        File.WriteAllText(ply, "ply\nformat ascii 1.0\nelement vertex 8\nproperty float x\nproperty float y\nproperty float z\nend_header\n" + string.Join("\n", Enumerable.Repeat("0 0 0", 8)) + "\n");
 
         string result = Hce600BlockStitchEngine.TryCleanupCompletedPooledBlockDatabase(
             outputRoot, workspace, ply);
