@@ -638,7 +638,29 @@ end_header
         Path.Combine(root, "zone-results", "all", "overview.ply"),
         cameras.Select(c => c with { WithinEngineeringTolerance = true }).ToArray());
     Require(allGood.WorkingPoints == 4 && allGood.OverviewPoints == 0,
-        "If every registered camera meets both tolerances, the entire cloud must be working.");
+        "If every registered camera meets both tolerances and points lie inside the ground corridor, the entire cloud must be working.");
+
+    string corridorSource = Path.Combine(root, "zone-ground-corridor.ply");
+    File.WriteAllText(corridorSource, """
+ply
+format ascii 1.0
+element vertex 4
+property double x
+property double y
+property double z
+end_header
+0 0 11
+0 0 25
+25 0 10
+3 4 10
+""", new UTF8Encoding(false));
+    var corridor = Hce600PooledZoneSplitter.Split(corridorSource,
+        Path.Combine(root, "zone-ground-corridor", "working.ply"),
+        Path.Combine(root, "zone-ground-corridor", "overview.ply"),
+        cameras.Select(camera => camera with { WithinEngineeringTolerance = true }).ToArray(),
+        groundCorridorRadiusMeters: 10.0);
+    Require(corridor.WorkingPoints == 2 && corridor.OverviewPoints == 2,
+        "Distant plan points and high-elevation points outside the 10 m 3D ground RTK corridor must be preserved in OVERVIEW_ONLY.");
 }
 
 static void TestHce600PooledGeoreferenceEndToEnd(string root)
