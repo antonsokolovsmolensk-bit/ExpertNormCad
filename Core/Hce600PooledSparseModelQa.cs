@@ -1,0 +1,285 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+namespace ExpertNormCAD.Core;
+
+public sealed record Hce600RtkCameraResidualRow(
+    string ImageName,
+    string FrameKey,
+    double? Easting,
+    double? Northing,
+    double? Elevation,
+    double? ResidualMeters,
+    string Status,
+    bool ExcludeCandidate);
+
+public sealed record Hce600RtkCameraResidualReport(
+    int RegisteredCameras,
+    int WithRtk,
+    int Accepted,
+    int WarningKept,
+    int ExclusionCandidates,
+    int WithoutRtk,
+    IReadOnlyList<Hce600RtkCameraResidualRow> Rows);
+
+public sealed record Hce600SparseModelIntegrity(
+    bool IsValid,
+    int FullCameraCount,
+    int FilteredCameraCount,
+    int MinimumCameraCount,
+    int ValidPointCount,
+    long TrackObservations,
+    int LargestComponentCameras,
+    double LargestComponentShare,
+    int IsolatedCameras,
+    double CoverageRatio,
+    IReadOnlyList<string> Failures);
+
+/// <summary>
+/// RTK residual classification and integrity checks for the immutable aligned model
+/// and its disposable OpenMVS derivative.
+/// </summary>
+public static class Hce600PooledSparseModelQa
+{
+    public const double AcceptThresholdMeters = 0.5;
+    public const double WarningThresholdMeters = 1.0;
+    public const double MinimumLargestComponentShare = 0.90;
+    public const double MinimumCoverageRatio = 0.70;
+
+    public static string ClassifyResidual(double residualMeters)
+    {
+        if (!double.IsFinite(residualMeters) || residualMeters < 0)
+            throw new ArgumentOutOfRangeException(nameof(residualMeters));
+        if (residualMeters <= AcceptThresholdMeters) return "ACCEPT";
+        if (residualMeters <= WarningThresholdMeters) return "WARN_KEEP";
+        return "EXCLUDE_CANDIDATE";
+    }
+
+    public static Hce600RtkCameraResidualReport BuildResidualReport(
+        IReadOnlyList<Hce600ColmapCameraCenter> cameras,
+        Hce600PooledFrameNamespace frameNamespace,
+        IReadOnlyDictionary<string, Hce600PooledFrameNamespace.LocalControl> controls)
+    {
+        ArgumentNullException.ThrowIfNull(cameras);
+        ArgumentNullException.ThrowIfNull(frameNamespace);
+        ArgumentNullException.ThrowIfNull(controls);
+        var rows = new List<Hce600RtkCameraResidualRow>(cameras.Count);
+        foreach (var camera in cameras)
+        {
+            if (!frameNamespace.TryResolveColmapName(camera.ImageName, out var binding) ||
+                !controls.TryGetValue(binding.FrameKey, out var control) ||
+                control.Easting is not double east || control.Northing is not double north ||
+                control.Elevation is not double height ||
+                !double.IsFinite(east) || !double.IsFinite(north) || !double.IsFinite(height))
+            {
+                rows.Add(new Hce600RtkCameraResidualRow(camera.ImageName,
+                    frameNamespace.TryResolveColmapName(camera.ImageName, out var unresolvedBinding)
+                        ? unresolvedBinding.FrameKey : string.Empty,
+                    null, null, null, null, "NO_RTK_KEEP", false));
+                continue;
+            }
+
+            double dx = camera.X - east;
+            double dy = camera.Y - north;
+            double dz = camera.Z - height;
+            double residual = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+            string status = ClassifyResidual(residual);
+            rows.Add(new Hce600RtkCameraResidualRow(camera.ImageName, binding.FrameKey,
+                east, north, height, residual, status, status == "EXCLUDE_CANDIDATE"));
+        }
+
+        return new Hce600RtkCameraResidualReport(
+            cameras.Count,
+            rows.Count(x => x.ResidualMeters.HasValue),
+            rows.Count(x => x.Status == "ACCEPT"),
+            rows.Count(x => x.Status == "WARN_KEEP"),
+            rows.Count(x => x.ExcludeCandidate),
+            rows.Count(x => x.Status == "NO_RTK_KEEP"),
+            rows);
+    }
+
+    public static void WriteResidualReports(
+        Hce600RtkCameraResidualReport report,
+        string csvPath,
+        string jsonPath,
+        string imageNamesToRemovePath)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(csvPath))!);
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(jsonPath))!);
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(imageNamesToRemovePath))!);
+        var csv = new StringBuilder("ImageName,FrameKey,Easting,Northing,Elevation,Residual_m,Status,ExcludeCandidate\r\n");
+        foreach (var row in report.Rows)
+        {
+            csv.Append(Csv(row.ImageName)).Append(',')
+                .Append(Csv(row.FrameKey)).Append(',')
+                .Append(Number(row.Easting)).Append(',')
+                .Append(Number(row.Northing)).Append(',')
+                .Append(Number(row.Elevation)).Append(',')
+                .Append(Number(row.ResidualMeters)).Append(',')
+                .Append(row.Status).Append(',')
+                .Append(row.ExcludeCandidate ? "1" : "0").Append("\r\n");
+        }
+        File.WriteAllText(csvPath, csv.ToString(), new UTF8Encoding(true));
+        File.WriteAllText(jsonPath, JsonSerializer.Serialize(new
+        {
+            schema = "HCE600_POOLED_RTK_CAMERA_RESIDUALS_V1",
+            generatedUtc = DateTime.UtcNow,
+            thresholdsMeters = new { acceptAtOrBelow = AcceptThresholdMeters, warnAndKeepAbove = AcceptThresholdMeters, warnAndKeepAtOrBelow = WarningThresholdMeters, excludeCandidateAbove = WarningThresholdMeters },
+            policy = "Only registered cameras with a valid RTK E/N/H control are assigned residuals. Missing RTK remains in the model. >1.0 m is a candidate only and is removed only from the derivative OpenMVS model.",
+            summary = new { report.RegisteredCameras, report.WithRtk, report.Accepted, report.WarningKept, report.ExclusionCandidates, report.WithoutRtk },
+            cameras = report.Rows
+        }, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
+        File.WriteAllLines(imageNamesToRemovePath,
+            report.Rows.Where(x => x.ExcludeCandidate).Select(x => x.ImageName),
+            new UTF8Encoding(false));
+    }
+
+    public static Hce600SparseModelIntegrity EvaluateFilteredModel(
+        string fullImagesTxt,
+        string fullPoints3DTxt,
+        string filteredImagesTxt,
+        string filteredPoints3DTxt)
+    {
+        var full = ReadModel(fullImagesTxt, fullPoints3DTxt);
+        var filtered = ReadModel(filteredImagesTxt, filteredPoints3DTxt);
+        int minimumCameras = Math.Max(6, (int)Math.Ceiling(full.Images.Count * 0.50));
+        int largest = filtered.Components.Count == 0 ? 0 : filtered.Components.Max(x => x);
+        double largestShare = filtered.Images.Count == 0 ? 0 : largest / (double)filtered.Images.Count;
+        double fullCoverage = Coverage(full.Images.Values);
+        double filteredCoverage = Coverage(filtered.Images.Values);
+        double coverageRatio = fullCoverage > 1e-6 ? filteredCoverage / fullCoverage : 0;
+        var failures = new List<string>();
+        if (filtered.Images.Count < minimumCameras)
+            failures.Add($"registered cameras {filtered.Images.Count} < minimum {minimumCameras}");
+        if (filtered.ValidPointCount == 0)
+            failures.Add("filtered model contains no 3D points with at least two observations");
+        if (filtered.TrackObservations < filtered.Images.Count * 2L)
+            failures.Add($"track observations {filtered.TrackObservations} < {filtered.Images.Count * 2L}");
+        if (largestShare < MinimumLargestComponentShare || filtered.IsolatedCameras > 0)
+            failures.Add($"connectivity failed: largest component {largest}/{filtered.Images.Count} ({largestShare:P1}), isolated cameras={filtered.IsolatedCameras}");
+        if (coverageRatio < MinimumCoverageRatio)
+            failures.Add($"spatial coverage ratio {coverageRatio:P1} < {MinimumCoverageRatio:P0}");
+        return new Hce600SparseModelIntegrity(failures.Count == 0,
+            full.Images.Count, filtered.Images.Count, minimumCameras,
+            filtered.ValidPointCount, filtered.TrackObservations,
+            largest, largestShare, filtered.IsolatedCameras, coverageRatio, failures);
+    }
+
+    public static string ComputeAlignmentInputSignature(string sourceModelDirectory, string referencesPath)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        foreach (string name in new[] { "cameras.bin", "images.bin", "points3D.bin" })
+        {
+            string path = Path.Combine(sourceModelDirectory, name);
+            if (!File.Exists(path)) throw new FileNotFoundException("Sparse source model is incomplete.", path);
+            AppendFile(hash, path);
+        }
+        AppendFile(hash, referencesPath);
+        return Convert.ToHexString(hash.GetHashAndReset());
+    }
+
+    private sealed record ParsedModel(Dictionary<int, (double X, double Y, double Z)> Images,
+        int ValidPointCount, long TrackObservations, List<int> Components, int IsolatedCameras);
+
+    private static ParsedModel ReadModel(string imagesPath, string pointsPath)
+    {
+        var images = new Dictionary<int, (double X, double Y, double Z)>();
+        foreach (string raw in File.ReadLines(imagesPath))
+        {
+            string line = raw.Trim();
+            if (line.Length == 0 || line.StartsWith("#", StringComparison.Ordinal)) continue;
+            string[] p = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            if (p.Length < 10 || !int.TryParse(p[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int id) ||
+                !TryDouble(p[1], out double qw) || !TryDouble(p[2], out double qx) ||
+                !TryDouble(p[3], out double qy) || !TryDouble(p[4], out double qz) ||
+                !TryDouble(p[5], out double tx) || !TryDouble(p[6], out double ty) || !TryDouble(p[7], out double tz))
+                continue;
+            double[,] r =
+            {
+                { 1 - 2*qy*qy - 2*qz*qz, 2*qx*qy - 2*qz*qw, 2*qx*qz + 2*qy*qw },
+                { 2*qx*qy + 2*qz*qw, 1 - 2*qx*qx - 2*qz*qz, 2*qy*qz - 2*qx*qw },
+                { 2*qx*qz - 2*qy*qw, 2*qy*qz + 2*qx*qw, 1 - 2*qx*qx - 2*qy*qy }
+            };
+            var center = (X: -(r[0,0] * tx + r[1,0] * ty + r[2,0] * tz),
+                Y: -(r[0,1] * tx + r[1,1] * ty + r[2,1] * tz),
+                Z: -(r[0,2] * tx + r[1,2] * ty + r[2,2] * tz));
+            images[id] = center;
+        }
+
+        var parent = images.Keys.ToDictionary(id => id, id => id);
+        var degree = images.Keys.ToDictionary(id => id, _ => 0);
+        int validPoints = 0;
+        long observations = 0;
+        foreach (string raw in File.ReadLines(pointsPath))
+        {
+            string line = raw.Trim();
+            if (line.Length == 0 || line.StartsWith("#", StringComparison.Ordinal)) continue;
+            string[] p = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            if (p.Length < 10 || (p.Length - 8) % 2 != 0) continue;
+            var track = new List<int>();
+            for (int i = 8; i + 1 < p.Length; i += 2)
+                if (int.TryParse(p[i], NumberStyles.Integer, CultureInfo.InvariantCulture, out int imageId) &&
+                    parent.ContainsKey(imageId)) track.Add(imageId);
+            if (track.Count < 2) continue;
+            validPoints++;
+            observations += track.Count;
+            int first = track[0];
+            foreach (int imageId in track.Skip(1))
+            {
+                Union(parent, first, imageId);
+                degree[first]++;
+                degree[imageId]++;
+            }
+        }
+        var components = images.Keys.GroupBy(id => Find(parent, id)).Select(g => g.Count()).ToList();
+        int isolated = degree.Values.Count(value => value == 0);
+        return new ParsedModel(images, validPoints, observations, components, isolated);
+    }
+
+    private static double Coverage(IEnumerable<(double X, double Y, double Z)> points)
+    {
+        var values = points.ToArray();
+        if (values.Length < 2) return 0;
+        double dx = values.Max(x => x.X) - values.Min(x => x.X);
+        double dy = values.Max(x => x.Y) - values.Min(x => x.Y);
+        double dz = values.Max(x => x.Z) - values.Min(x => x.Z);
+        return Math.Sqrt(dx * dx + dy * dy + dz * dz);
+    }
+
+    private static int Find(Dictionary<int, int> parent, int value)
+    {
+        int p = parent[value];
+        if (p != value) parent[value] = Find(parent, p);
+        return parent[value];
+    }
+
+    private static void Union(Dictionary<int, int> parent, int a, int b)
+    {
+        int ra = Find(parent, a), rb = Find(parent, b);
+        if (ra != rb) parent[rb] = ra;
+    }
+
+    private static void AppendFile(IncrementalHash hash, string path)
+    {
+        using var stream = File.OpenRead(path);
+        byte[] buffer = new byte[1024 * 1024];
+        int read;
+        while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+            hash.AppendData(buffer, 0, read);
+    }
+
+    private static bool TryDouble(string value, out double result) =>
+        double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out result) && double.IsFinite(result);
+
+    private static string Number(double? value) =>
+        value?.ToString("R", CultureInfo.InvariantCulture) ?? string.Empty;
+
+    private static string Csv(string value) => "\"" + (value ?? string.Empty).Replace("\"", "\"\"") + "\"";
+}

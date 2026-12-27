@@ -140,16 +140,16 @@ public sealed class Hce600PooledFrameNamespace
         bool writeGeoreferencedPly = true)
     {
         ArgumentNullException.ThrowIfNull(localControls);
-        if (localControls.Count != _byFrameKey.Count ||
-            _byFrameKey.Keys.Any(key => !localControls.TryGetValue(key, out var control) ||
-                !control.Easting.HasValue || !control.Northing.HasValue || !control.Elevation.HasValue ||
-                !double.IsFinite(control.Easting.Value) || !double.IsFinite(control.Northing.Value) ||
-                !double.IsFinite(control.Elevation.Value)))
-            throw new InvalidDataException($"Pooled block local-control mapping is incomplete: frames={_byFrameKey.Count}; controls={localControls.Count}. Every staged frame must have finite E/N/H before georeferencing.");
+        int validControls = localControls.Values.Count(control =>
+            control.Easting is double east && control.Northing is double north &&
+            control.Elevation is double height && double.IsFinite(east) &&
+            double.IsFinite(north) && double.IsFinite(height));
+        if (validControls < 6)
+            throw new InvalidDataException($"Pooled block has only {validControls} valid RTK E/N/H controls; at least six are required. Cameras without RTK remain in the sparse model and are not auto-excluded.");
 
         int sidecarRows = WriteLocalNeSidecar(stagingImageRoot, localControls);
-        if (sidecarRows != _byFrameKey.Count)
-            throw new InvalidDataException($"Pooled staging posFile_NE.txt row count mismatch: staged frames={_byFrameKey.Count}; rows={sidecarRows}.");
+        if (sidecarRows < 6)
+            throw new InvalidDataException($"Pooled staging posFile_NE.txt contains only {sidecarRows} valid RTK rows; at least six are required. Cameras without RTK remain eligible for dense reconstruction.");
 
         IReadOnlyList<string> stagedImages = GetStagedImagePaths(stagingImageRoot);
         if (stagedImages.Count != _byFrameKey.Count || stagedImages.Any(path => !File.Exists(path)))

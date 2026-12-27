@@ -10,6 +10,8 @@ using System.Text.Json;
 
 namespace ExpertNormCAD.Core;
 
+public sealed record Hce600ColmapCameraCenter(string ImageName, double X, double Y, double Z);
+
 /// <summary>
 /// Estimates a robust horizontal similarity and a local-height plane from COLMAP
 /// camera centres paired with the task's local Easting/Northing/Elevation observations.
@@ -36,6 +38,10 @@ public static class Hce600ColmapGeoreference
 
     public static IReadOnlyList<string> ReadRegisteredImageNames(string colmapImagesTxt) =>
         ReadColmapCameraPoses(colmapImagesTxt).Select(camera => camera.ImageName).ToArray();
+
+    public static IReadOnlyList<Hce600ColmapCameraCenter> ReadRegisteredCameraCenters(string colmapImagesTxt) =>
+        ReadColmapCameraPoses(colmapImagesTxt).Select(camera =>
+            new Hce600ColmapCameraCenter(camera.ImageName, camera.Center.X, camera.Center.Y, camera.Center.Z)).ToArray();
 
     public static Hce600GeoreferenceResult TryGeoreferenceBlock(
         string colmapImagesTxt,
