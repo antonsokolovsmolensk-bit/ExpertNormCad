@@ -36,6 +36,60 @@ public static class Hce600ColmapGeoreference
             n => { var q = transformNormal((n.X, n.Y, n.Z)); return new Vec3(q.X, q.Y, q.Z); });
     }
 
+    /// <summary>
+    /// Applies COLMAP Sim3d::ToFile output (scale, qw, qx, qy, qz, tx, ty, tz)
+    /// to a local dense cloud. Normals are rotated and renormalized, not scaled.
+    /// </summary>
+    public static void TransformPlyWithColmapSim3(
+        string inputPath, string outputPath, string transformPath)
+    {
+        if (!File.Exists(inputPath)) throw new FileNotFoundException("Local dense PLY is missing.", inputPath);
+        if (!File.Exists(transformPath)) throw new FileNotFoundException("COLMAP Sim3 transform is missing.", transformPath);
+        double[] values = File.ReadAllText(transformPath)
+            .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+            .Select(value => double.Parse(value, CultureInfo.InvariantCulture)).ToArray();
+        if (values.Length != 8 || values.Any(value => !double.IsFinite(value)) || values[0] <= 0)
+            throw new InvalidDataException("COLMAP Sim3 transform must contain eight finite values: scale qw qx qy qz tx ty tz.");
+        double scale = values[0];
+        double qw = values[1], qx = values[2], qy = values[3], qz = values[4];
+        double norm = Math.Sqrt(qw * qw + qx * qx + qy * qy + qz * qz);
+        if (!double.IsFinite(norm) || norm < 1e-12)
+            throw new InvalidDataException("COLMAP Sim3 transform has an invalid rotation quaternion.");
+        qw /= norm; qx /= norm; qy /= norm; qz /= norm;
+        double tx = values[5], ty = values[6], tz = values[7];
+
+        (double X, double Y, double Z) Rotate((double X, double Y, double Z) v)
+        {
+            double xx = 1 - 2 * (qy * qy + qz * qz);
+            double xy = 2 * (qx * qy - qz * qw);
+            double xz = 2 * (qx * qz + qy * qw);
+            double yx = 2 * (qx * qy + qz * qw);
+            double yy = 1 - 2 * (qx * qx + qz * qz);
+            double yz = 2 * (qy * qz - qx * qw);
+            double zx = 2 * (qx * qz - qy * qw);
+            double zy = 2 * (qy * qz + qx * qw);
+            double zz = 1 - 2 * (qx * qx + qy * qy);
+            return (xx * v.X + xy * v.Y + xz * v.Z,
+                yx * v.X + yy * v.Y + yz * v.Z,
+                zx * v.X + zy * v.Y + zz * v.Z);
+        }
+
+        TransformPlyCoordinates(inputPath, outputPath,
+            point =>
+            {
+                var rotated = Rotate(point);
+                return (scale * rotated.X + tx, scale * rotated.Y + ty, scale * rotated.Z + tz);
+            },
+            normal =>
+            {
+                var rotated = Rotate(normal);
+                double length = Math.Sqrt(rotated.X * rotated.X + rotated.Y * rotated.Y + rotated.Z * rotated.Z);
+                return length > 1e-12
+                    ? (rotated.X / length, rotated.Y / length, rotated.Z / length)
+                    : (0d, 0d, 0d);
+            });
+    }
+
     public static IReadOnlyList<string> ReadRegisteredImageNames(string colmapImagesTxt) =>
         ReadColmapCameraPoses(colmapImagesTxt).Select(camera => camera.ImageName).ToArray();
 
