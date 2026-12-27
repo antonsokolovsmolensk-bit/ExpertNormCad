@@ -10444,3 +10444,11 @@ Database cleanup also scans prior versioned `<BlockId>_RUN_*` workspaces for the
 - Manual category and axle corrections remain in the object-scoped Traffic SQLite store and vehicle exemplar memory. Axle values are constrained to integer buckets 2–6 (6 means 6+); automatic outliers are rejected. Manual include/exclude decisions for paired-gate candidates are persisted through the same review transaction.
 - Track ID sorting compares numeric suffixes rather than lexical text. The lower ПОС АД summary exposes the direction display value and aggregates equal gate/interval/direction/category/axle rows.
 - Regression fixtures cover translated road texture and gate transform, paired-gate confirmation/unmatched candidate behavior, manual count persistence, axle range, and existing category/axle correction behavior. Real-video acceptance remains separate from synthetic regression and requires the field video 1.mp4 (2560×1440).
+
+## HCE600 pooled recovery — COLMAP 4.1.1 dense-first georeferencing (2026-12-28)
+
+- Field diagnostic package 20261228_034813_39e83a3a was located in the private ExpertNormCAD-Diagnostics repository. RunId: 20261227_140744_892_a5a7a815. The captured Block 0001 command failed because COLMAP 4.1.1 rejected the obsolete --estimate_scale 1 option. The saved sparse_mapper/0 and block database.db are valid recovery inputs.
+- BuildPooledModelAlignerArguments now omits --estimate_scale; custom Sim3 scale is estimated by COLMAP 4.1.1. Windows CI probes the installed COLMAP.bat model_aligner -h and asserts the supported options and absence of the removed flag.
+- Pooled processing now builds and registers a local, explicitly unregistered openmvs_local/scene_dense.ply immediately after sparse-model QA and before Sim3/RTK. It remains available in the project overview products if later alignment or QA fails.
+- The Sim3 file is applied to the preserved local PLY when RTK QA excludes no cameras. If RTK outliers above 1.0 m are excluded, OpenMVS is rebuilt from the connected, QA-accepted sparse_openmvs_filtered model for the final georeferenced cloud.
+- Resume continues to reuse a valid block database.db and sparse_mapper/0, skipping matching and mapper. The local dense artifact is reused when present. Source run directories and shared Global Graph databases are not modified by this recovery path.
