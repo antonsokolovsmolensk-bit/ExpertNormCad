@@ -102,6 +102,7 @@
                     <DataGridTextColumn Header="Время пересечения" Binding="{Binding TimeDisplay}" IsReadOnly="True" Width="125"/>
                     <DataGridTextColumn Header="Интервал от предыдущего, с" Binding="{Binding HeadwayDisplay}" IsReadOnly="True" Width="145"/>
                     <DataGridTextColumn Header="Track ID" Binding="{Binding TrackId}" IsReadOnly="True" Width="85"/>
+                    <DataGridTextColumn Header="Детектор / класс" Binding="{Binding DetectorLabel}" IsReadOnly="True" Width="125"/>
                     <DataGridTextColumn Header="Створ" Binding="{Binding GateId}" IsReadOnly="True" Width="75"/>
                     <DataGridTextColumn Header="Направление" Binding="{Binding DirectionDisplay}" IsReadOnly="True" Width="105"/>
                     <DataGridTextColumn Header="Уверенность" Binding="{Binding ConfidenceDisplay}" IsReadOnly="True" Width="95"/>
