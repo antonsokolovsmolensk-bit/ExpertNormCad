@@ -558,7 +558,7 @@ public static partial class Hce600BlockStitchEngine
             string overviewPly = Path.Combine(resultsRoot, "OVERVIEW", $"block_{number:D4}_OVERVIEW.ply");
             var split = Hce600PooledZoneSplitter.Split(georeferencedPly, workingPly, overviewPly,
                 zoningCameras, token, cameraAccuracyOptions.GuardRadiusMeters,
-                globalPrimaryOwners, blockKey);
+                globalPrimaryOwners, blockKey, cameraAccuracyOptions.GroundCorridorRadiusMeters);
             if (split.WorkingPoints > 0 && contributesSurface)
                 AddBlockSurfaceProducts(split.WorkingPath, number);
             if (split.OverviewPoints > 0)
@@ -584,6 +584,7 @@ public static partial class Hce600BlockStitchEngine
                     rejectedCameraGuardRadiusMeters = cameraAccuracyOptions.GuardRadiusMeters,
                     warningPolicy = "WARN cameras remain in WORKING and must be reviewed in rtk_camera_residuals.csv/.json",
                     guardRadiusMeters = cameraAccuracyOptions.GuardRadiusMeters,
+                    groundCorridorRadiusMeters = cameraAccuracyOptions.GroundCorridorRadiusMeters,
                     cameraAssignment = "nearest registered camera centre in project E/N; OpenMVS does not expose per-point source-camera provenance",
                     createdUtc = DateTime.UtcNow
                 }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }),
