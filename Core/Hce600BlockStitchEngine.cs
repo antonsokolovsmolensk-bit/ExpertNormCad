@@ -2124,6 +2124,31 @@ namespace ExpertNormCAD.Core
                 string.IsNullOrWhiteSpace(outputPath))
                 throw new ArgumentException("Pooled mapper paths are required.");
             if (threads < 1 || threads > 8) throw new ArgumentOutOfRangeException(nameof(threads));
+            // Ground HCE600 reconstruction is solved in a free relative coordinate
+            // frame first. RTK coordinates are applied afterwards by model_aligner;
+            // inserting metric position priors before the initial baseline is known
+            // makes the first bundle adjustment numerically ill-conditioned.
+            if (captureProfile == Hce600CaptureProfile.GroundHce600)
+            {
+                return new List<string>
+                {
+                    "mapper",
+                    "--database_path", databasePath,
+                    "--image_path", imagePath,
+                    "--output_path", outputPath,
+                    "--Mapper.num_threads", Math.Min(8, threads).ToString(CultureInfo.InvariantCulture),
+                    "--Mapper.init_min_num_inliers", "30",
+                    "--Mapper.abs_pose_min_num_inliers", "12",
+                    "--Mapper.abs_pose_min_inlier_ratio", "0.15",
+                    "--Mapper.multiple_models", "0",
+                    "--Mapper.ba_refine_focal_length", "0",
+                    "--Mapper.ba_refine_extra_params", "0",
+                    "--Mapper.init_min_tri_angle", "4.0",
+                    "--Mapper.tri_min_angle", "1.5",
+                    "--Mapper.abs_pose_max_error", "24.0"
+                };
+            }
+
             var args = new List<string>
             {
                 usePosePriors ? "pose_prior_mapper" : "mapper",
@@ -2134,22 +2159,15 @@ namespace ExpertNormCAD.Core
                 "--Mapper.init_min_num_inliers", "30",
                 "--Mapper.abs_pose_min_num_inliers", "12",
                 "--Mapper.abs_pose_min_inlier_ratio", "0.15",
-                "--Mapper.multiple_models", "0"
+                "--Mapper.multiple_models", "0",
+                "--Mapper.abs_pose_max_error", "12.0",
+                "--Mapper.init_min_tri_angle", "5.0",
+                "--Mapper.filter_max_reproj_error", "4.0"
             };
-            if (captureProfile == Hce600CaptureProfile.GroundHce600)
-                args.AddRange(new[] { "--Mapper.init_min_tri_angle", "1.5",
-                    "--Mapper.tri_min_angle", "1.5", "--Mapper.abs_pose_max_error", "16.0" });
-            else
-                args.AddRange(new[] { "--Mapper.abs_pose_max_error", "12.0",
-                    "--Mapper.init_min_tri_angle", "5.0", "--Mapper.filter_max_reproj_error", "4.0" });
             if (usePosePriors)
-                args.AddRange(captureProfile == Hce600CaptureProfile.GroundHce600
-                    ? new[] { "--overwrite_priors_covariance", "1",
-                        "--prior_position_std_x", "0.15", "--prior_position_std_y", "0.15",
-                        "--prior_position_std_z", "0.25" }
-                    : new[] { "--overwrite_priors_covariance", "1",
-                        "--prior_position_std_x", "1.0", "--prior_position_std_y", "1.0",
-                        "--prior_position_std_z", "1.0" });
+                args.AddRange(new[] { "--overwrite_priors_covariance", "1",
+                    "--prior_position_std_x", "1.0", "--prior_position_std_y", "1.0",
+                    "--prior_position_std_z", "1.0" });
             return args;
         }
 
