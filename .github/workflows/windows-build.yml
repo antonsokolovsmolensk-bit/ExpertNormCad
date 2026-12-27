@@ -109,6 +109,26 @@ jobs:
           if ($imageDeleterExit -notin @(0, 1)) { throw "COLMAP 4.1.1 image_deleter command is unavailable. ExitCode=$imageDeleterExit" }
           if ($imageDeleterHelp -notmatch "image_names_path") { throw "COLMAP 4.1.1 image_deleter does not expose --image_names_path required for the RTK-derived model." }
           Write-Host "COLMAP 4.1.1 image_deleter --image_names_path option passed CLI smoke test."
+          # Verify the exact bundled 4.1.1 model_aligner interface. COLMAP 4.1.1
+          # estimates Sim3 scale as part of --alignment_type custom; --estimate_scale
+          # is not a supported option and must never be emitted by the application.
+          $alignerHelp = (& $wrapper.FullName model_aligner -h 2>&1 | Out-String)
+          if ($LASTEXITCODE -notin @(0, 1) -or
+              $alignerHelp -notmatch "alignment_type" -or
+              $alignerHelp -notmatch "alignment_max_error" -or
+              $alignerHelp -notmatch "min_common_images" -or
+              $alignerHelp -notmatch "ref_is_gps" -or
+              $alignerHelp -notmatch "transform_path" -or
+              $alignerHelp -match "estimate_scale") {
+            throw "COLMAP 4.1.1 model_aligner help does not match the supported custom Sim3 CLI contract."
+          }
+          Write-Host "COLMAP 4.1.1 model_aligner custom Sim3 options passed CLI help verification."
+          $obsoleteAlignerFlag = Get-ChildItem -Path Core,Engines -Recurse -Filter "*.cs" |
+            Select-String -Pattern '"--estimate_scale"'
+          if ($obsoleteAlignerFlag) {
+            $obsoleteAlignerFlag | ForEach-Object { Write-Host "$($_.Path):$($_.LineNumber): $($_.Line.Trim())" }
+            throw "Removed COLMAP model_aligner --estimate_scale flag found in runtime source."
+          }
           "COLMAP_RUNTIME_ROOT=$extract" >> $env:GITHUB_ENV
           "COLMAP_ARCHIVE_PATH=$archive" >> $env:GITHUB_ENV
           "COLMAP_SHA256=$actualSha256" >> $env:GITHUB_ENV
