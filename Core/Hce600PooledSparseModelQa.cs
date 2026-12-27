@@ -17,7 +17,9 @@ public sealed record Hce600RtkCameraResidualRow(
     double? Elevation,
     double? ResidualMeters,
     string Status,
-    bool ExcludeCandidate);
+    bool ExcludeCandidate,
+    double? PlanResidualMeters = null,
+    double? HeightResidualMeters = null);
 
 public sealed record Hce600RtkCameraResidualReport(
     int RegisteredCameras,
@@ -47,19 +49,28 @@ public sealed record Hce600SparseModelIntegrity(
 /// </summary>
 public static class Hce600PooledSparseModelQa
 {
-    public const double AcceptThresholdMeters = 0.5;
-    public const double WarningThresholdMeters = 1.0;
+    public const double PlanPassThresholdMeters = 0.05;
+    public const double HeightPassThresholdMeters = 0.08;
+    public const double PlanRejectThresholdMeters = 0.10;
+    public const double HeightRejectThresholdMeters = 0.10;
     public const double MinimumLargestComponentShare = 0.90;
     public const double MinimumCoverageRatio = 0.70;
 
-    public static string ClassifyResidual(double residualMeters)
+    public static string ClassifyResidual(double planResidualMeters, double heightResidualMeters)
     {
-        if (!double.IsFinite(residualMeters) || residualMeters < 0)
-            throw new ArgumentOutOfRangeException(nameof(residualMeters));
-        if (residualMeters <= AcceptThresholdMeters) return "ACCEPT";
-        if (residualMeters <= WarningThresholdMeters) return "WARN_KEEP";
-        return "EXCLUDE_CANDIDATE";
+        if (!double.IsFinite(planResidualMeters) || planResidualMeters < 0 ||
+            !double.IsFinite(heightResidualMeters) || heightResidualMeters < 0)
+            throw new ArgumentOutOfRangeException(nameof(planResidualMeters));
+        if (planResidualMeters <= PlanPassThresholdMeters &&
+            heightResidualMeters <= HeightPassThresholdMeters) return "PASS";
+        if (planResidualMeters <= PlanRejectThresholdMeters &&
+            heightResidualMeters <= HeightRejectThresholdMeters) return "WARN_KEEP";
+        return "REJECT";
     }
+
+    // Compatibility overload: a scalar residual is interpreted as planimetric error.
+    public static string ClassifyResidual(double residualMeters) =>
+        ClassifyResidual(residualMeters, 0);
 
     public static Hce600RtkCameraResidualReport BuildResidualReport(
         IReadOnlyList<Hce600ColmapCameraCenter> cameras,
@@ -88,10 +99,13 @@ public static class Hce600PooledSparseModelQa
             double dx = camera.X - east;
             double dy = camera.Y - north;
             double dz = camera.Z - height;
-            double residual = Math.Sqrt(dx * dx + dy * dy + dz * dz);
-            string status = ClassifyResidual(residual);
+            double planResidual = Math.Sqrt(dx * dx + dy * dy);
+            double heightResidual = Math.Abs(dz);
+            double residual = Math.Sqrt(planResidual * planResidual + heightResidual * heightResidual);
+            string status = ClassifyResidual(planResidual, heightResidual);
             rows.Add(new Hce600RtkCameraResidualRow(camera.ImageName, binding.FrameKey,
-                east, north, height, residual, status, status == "EXCLUDE_CANDIDATE"));
+                east, north, height, residual, status, status == "REJECT",
+                planResidual, heightResidual));
         }
 
         return new Hce600RtkCameraResidualReport(
@@ -114,7 +128,7 @@ public static class Hce600PooledSparseModelQa
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(csvPath))!);
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(jsonPath))!);
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(imageNamesToRemovePath))!);
-        var csv = new StringBuilder("ImageName,FrameKey,Easting,Northing,Elevation,Residual_m,Status,ExcludeCandidate\r\n");
+        var csv = new StringBuilder("ImageName,FrameKey,Easting,Northing,Elevation,Residual_3D_m,Residual_Plan_m,Residual_Height_m,Status,ExcludeCandidate\r\n");
         foreach (var row in report.Rows)
         {
             csv.Append(Csv(row.ImageName)).Append(',')
@@ -123,6 +137,8 @@ public static class Hce600PooledSparseModelQa
                 .Append(Number(row.Northing)).Append(',')
                 .Append(Number(row.Elevation)).Append(',')
                 .Append(Number(row.ResidualMeters)).Append(',')
+                .Append(Number(row.PlanResidualMeters)).Append(',')
+                .Append(Number(row.HeightResidualMeters)).Append(',')
                 .Append(row.Status).Append(',')
                 .Append(row.ExcludeCandidate ? "1" : "0").Append("\r\n");
         }
@@ -131,8 +147,15 @@ public static class Hce600PooledSparseModelQa
         {
             schema = "HCE600_POOLED_RTK_CAMERA_RESIDUALS_V1",
             generatedUtc = DateTime.UtcNow,
-            thresholdsMeters = new { acceptAtOrBelow = AcceptThresholdMeters, warnAndKeepAbove = AcceptThresholdMeters, warnAndKeepAtOrBelow = WarningThresholdMeters, excludeCandidateAbove = WarningThresholdMeters },
-            policy = "Only registered cameras with a valid RTK E/N/H control are assigned residuals. Missing RTK remains in the model. >1.0 m is a candidate only and is removed only from the derivative OpenMVS model.",
+            thresholdsMeters = new
+            {
+                planPassAtOrBelow = PlanPassThresholdMeters,
+                heightPassAtOrBelow = HeightPassThresholdMeters,
+                planWarnAtOrBelow = PlanRejectThresholdMeters,
+                heightWarnAtOrBelow = HeightRejectThresholdMeters,
+                rejectAboveEitherAxisLimit = true
+            },
+            policy = "PASS: plan <= 0.05 m and height <= 0.08 m. WARN_KEEP: plan <= 0.10 m and height <= 0.10 m when PASS is not met; retain in WORKING with an explicit warning. REJECT: plan > 0.10 m or height > 0.10 m; remove only from the derivative OpenMVS model through image_deleter. Missing RTK is not an outlier and remains available for anchor review.",
             summary = new { report.RegisteredCameras, report.WithRtk, report.Accepted, report.WarningKept, report.ExclusionCandidates, report.WithoutRtk },
             cameras = report.Rows
         }, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
