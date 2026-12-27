@@ -160,6 +160,42 @@ public sealed class Hce600PooledFrameNamespace
             densePlyPath, outputPlyPath, reportPath, accuracyOptions, writeGeoreferencedPly);
     }
 
+    /// <summary>
+    /// Writes COLMAP model_aligner reference camera centers in local Cartesian E/N/H.
+    /// Only cameras present in the selected sparse reconstruction are emitted.
+    /// </summary>
+    public int WriteModelAlignerReferenceFile(
+        string outputPath,
+        IReadOnlyDictionary<string, LocalControl> localControls,
+        IReadOnlyCollection<string> registeredImageNames)
+    {
+        ArgumentNullException.ThrowIfNull(localControls);
+        ArgumentNullException.ThrowIfNull(registeredImageNames);
+        var registered = new HashSet<string>(registeredImageNames.Select(Normalize),
+            StringComparer.OrdinalIgnoreCase);
+        var lines = new StringBuilder();
+        int rows = 0;
+        foreach (Binding binding in _byFrameKey.Values.OrderBy(x => x.ColmapImageName, StringComparer.Ordinal))
+        {
+            if (!registered.Contains(Normalize(binding.ColmapImageName)) ||
+                !localControls.TryGetValue(binding.FrameKey, out LocalControl? control))
+                continue;
+            if (control.Easting is not double east || control.Northing is not double north ||
+                control.Elevation is not double height ||
+                !double.IsFinite(east) || !double.IsFinite(north) || !double.IsFinite(height))
+                continue;
+            lines.Append(binding.ColmapImageName).Append(' ')
+                .Append(Number(east)).Append(' ')
+                .Append(Number(north)).Append(' ')
+                .Append(Number(height)).AppendLine();
+            rows++;
+        }
+        string fullPath = Path.GetFullPath(outputPath);
+        Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+        File.WriteAllText(fullPath, lines.ToString(), new UTF8Encoding(false));
+        return rows;
+    }
+
     public int WriteLocalNeSidecar(
         string stagingImageRoot,
         IReadOnlyDictionary<string, LocalControl> localControls,
