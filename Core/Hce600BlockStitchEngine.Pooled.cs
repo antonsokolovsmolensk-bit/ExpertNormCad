@@ -984,9 +984,23 @@ public static partial class Hce600BlockStitchEngine
                 matcherStopwatch.Stop();
 
                 StartStage(4);
-                var mapperArgs = BuildPooledPosePriorMappingArguments(database, imageDir, sparse, threads,
+                // Keep both reconstruction attempts isolated. A successful process exit is
+                // not proof of a usable model: COLMAP can return ExitCode=0 after registering
+                // only the initial pair. Preserve that model for diagnostics and run the
+                // ordinary mapper against the same saved database/matches when it under-registers.
+                string priorSparse = Path.Combine(workspace, "sparse_pose_prior");
+                string fallbackSparse = Path.Combine(workspace, "sparse_mapper_fallback");
+                foreach (string mapperOutput in new[] { priorSparse, fallbackSparse })
+                {
+                    if (Directory.Exists(mapperOutput))
+                        Hce600BlockFileMutation.ExecuteWithAttributeResetRetry(
+                            () => Directory.Delete(mapperOutput, recursive: true), mapperOutput);
+                    Directory.CreateDirectory(mapperOutput);
+                }
+                var mapperArgs = BuildPooledPosePriorMappingArguments(database, imageDir, priorSparse, threads,
                     captureProfile: captureProfile);
                 string mapperCommand = "pose_prior_mapper";
+                bool fallbackAttempted = false;
                 var mapperStopwatch = Stopwatch.StartNew();
                 try
                 {
@@ -996,32 +1010,52 @@ public static partial class Hce600BlockStitchEngine
                 catch (OperationCanceledException) { throw; }
                 catch (Exception priorMapperError)
                 {
-                    mapperCommand = "mapper_fallback";
-                    // Retry with ordinary mapper only when the dedicated prior mapper itself
-                    // fails. Use a clean sparse directory so a partial prior run cannot leak
-                    // model files into the fallback result.
+                    fallbackAttempted = true;
+                    mapperCommand = "mapper_fallback_process_error";
                     progress?.Report($"POOLED {blockNumber}: pose_prior_mapper завершился ошибкой; fallback на обычный mapper для этого блока: {priorMapperError.Message}");
                     report.Add($"  pose_prior_mapper failed; ordinary mapper fallback: {priorMapperError.Message}");
-                    Hce600BlockFileMutation.ExecuteWithAttributeResetRetry(() =>
-                    {
-                        if (Directory.Exists(sparse)) Directory.Delete(sparse, recursive: true);
-                    }, sparse);
-                    Directory.CreateDirectory(sparse);
-                    var fallbackArgs = BuildPooledPosePriorMappingArguments(database, imageDir, sparse, threads,
+                    var fallbackArgs = BuildPooledPosePriorMappingArguments(database, imageDir, fallbackSparse, threads,
                         usePosePriors: false, captureProfile: captureProfile);
                     await Run(colmap, fallbackArgs, workspace, token, "POOLED", blockNumber, "pooled_mapper_fallback", progress);
                 }
                 mapperStopwatch.Stop();
-                string? model = Directory.Exists(sparse)
-                    ? Directory.GetDirectories(sparse)
-                        .Where(d => File.Exists(Path.Combine(d, "images.bin")) &&
-                            File.Exists(Path.Combine(d, "cameras.bin")) &&
-                            File.Exists(Path.Combine(d, "points3D.bin")))
-                        .OrderByDescending(d => new FileInfo(Path.Combine(d, "images.bin")).Length)
-                        .FirstOrDefault()
-                    : null;
+
+                static string? FindPooledSparseModel(string root) =>
+                    Directory.Exists(root)
+                        ? Directory.GetDirectories(root)
+                            .Where(d => File.Exists(Path.Combine(d, "images.bin")) &&
+                                File.Exists(Path.Combine(d, "cameras.bin")) &&
+                                File.Exists(Path.Combine(d, "points3D.bin")))
+                            .OrderByDescending(d => new FileInfo(Path.Combine(d, "images.bin")).Length)
+                            .FirstOrDefault()
+                        : null;
+
+                string? priorModel = FindPooledSparseModel(priorSparse);
+                int priorRegisteredImages = priorModel is null ? 0 :
+                    Hce600SelectedBlockRunner.CountRegisteredImagesInModel(priorModel);
+                int minimumRegisteredImages = Hce600BlockStitchEngine.MinimumPooledRegisteredImages(keys.Length);
+                if (!fallbackAttempted && Hce600BlockStitchEngine.ShouldRunPooledOrdinaryMapperFallback(
+                    priorRegisteredImages, minimumRegisteredImages))
+                {
+                    fallbackAttempted = true;
+                    report.Add($"  pose_prior_mapper returned ExitCode=0 but registered only {priorRegisteredImages}/{keys.Length}; below minimum {minimumRegisteredImages}. Running ordinary mapper against the same database.db (no feature extraction or matching).");
+                    progress?.Report($"POOLED {blockNumber}: pose_prior_mapper зарегистрировал {priorRegisteredImages}/{keys.Length}; запускаю обычный COLMAP mapper на той же базе без повторного matching.");
+                    var fallbackArgs = BuildPooledPosePriorMappingArguments(database, imageDir, fallbackSparse, threads,
+                        usePosePriors: false, captureProfile: captureProfile);
+                    await Run(colmap, fallbackArgs, workspace, token, "POOLED", blockNumber, "pooled_mapper_fallback_low_registration", progress);
+                }
+
+                string? fallbackModel = FindPooledSparseModel(fallbackSparse);
+                int fallbackRegisteredImages = fallbackModel is null ? 0 :
+                    Hce600SelectedBlockRunner.CountRegisteredImagesInModel(fallbackModel);
+                bool preferFallback = Hce600BlockStitchEngine.ShouldPreferPooledOrdinaryMapperFallback(
+                    priorRegisteredImages, fallbackRegisteredImages);
+                string? model = preferFallback ? fallbackModel : priorModel;
                 if (model is null)
-                    throw new InvalidOperationException("COLMAP mapper не сформировал sparse-модель pooled-блока.");
+                    throw new InvalidOperationException("COLMAP pose_prior_mapper и обычный mapper не сформировали sparse-модель pooled-блока.");
+                if (preferFallback || priorModel is null)
+                    mapperCommand = "mapper_fallback";
+                report.Add($"  Mapper selection: pose_prior={priorRegisteredImages}/{keys.Length}; ordinary={fallbackRegisteredImages}/{keys.Length}; selected={(preferFallback || priorModel is null ? "ordinary mapper" : "pose_prior_mapper")}.");
 
                 // COLMAP mapper may leave usable frames unregistered in the initial model.
                 // Expand registration against the already extracted features/matches before
