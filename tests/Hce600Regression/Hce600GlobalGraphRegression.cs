@@ -196,6 +196,7 @@ public static class Hce600GlobalGraphRegression
         TestRunPooledAsyncAcceptsRansacRejectedRawPairs(root);
         TestPooledMapperFallbackSelection();
         TestPooledResumeKeepsExistingBlockDatabase(root);
+        TestPooledResumeInspectionDisplaysBlockDetails(root);
         TestResumePrefersLatestTopUpDatabase(root);
         TestFullOpenCvTriangulation();
         TestRealColmap411Fixture();
@@ -632,6 +633,46 @@ CREATE TABLE descriptors(image_id INTEGER PRIMARY KEY, rows INTEGER NOT NULL);";
         }
         Require(!Hce600GlobalGraphPreflight.HasReusablePooledBlockDatabase(databasePath, imageNames),
             "Resume must not trust a saved block database when an expected image has lost its SIFT descriptors.");
+    }
+
+    private static void TestPooledResumeInspectionDisplaysBlockDetails(string root)
+    {
+        string outputRoot = Path.Combine(root, "pooled-resume-ui-inspection");
+        string[] smallPrimary = Enumerable.Range(1, 5).Select(i => "task-small/frame_" + i + ".jpg").ToArray();
+        string[] runningPrimary = Enumerable.Range(1, 6).Select(i => "task-running/frame_" + i + ".jpg").ToArray();
+        string[] runningContext = new[] { "task-context/frame_1.jpg", "task-context/frame_2.jpg" };
+        var small = new Hce600PooledBlockPlanner.Block("POOL/TEST/SMALL", "ctx-small", 0, 1, 2, 3,
+            smallPrimary, Array.Empty<string>(), false);
+        var running = new Hce600PooledBlockPlanner.Block("POOL/TEST/RUNNING", "ctx-running", 2, 4, 5, 6,
+            runningPrimary, runningContext, false);
+        var owners = smallPrimary.Concat(runningPrimary).ToDictionary(x => x,
+            x => x.StartsWith("task-small/", StringComparison.Ordinal) ? small.Key : running.Key,
+            StringComparer.OrdinalIgnoreCase);
+        Hce600PooledManifestStore.SaveNew(outputRoot,
+            new Hce600PooledBlockPlanner.Plan(new[] { small, running }, owners, Array.Empty<string>()));
+        Hce600PooledManifestStore.UpdateBlockState(outputRoot, running.Key, "RUNNING");
+
+        string blockId = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(running.Key)))[..16];
+        string latestRunWorkspace = Path.Combine(outputRoot, "_PROCESS_QUEUE", "POOLED_BLOCKS",
+            blockId + "_RUN_20261227_010000_test");
+        Directory.CreateDirectory(latestRunWorkspace);
+        File.WriteAllText(Path.Combine(latestRunWorkspace, "database.db"), "preserved pooled database");
+
+        var inspected = Hce600PooledResumeInspection.Inspect(outputRoot);
+        var smallItem = inspected.Queue.Blocks.Single(x => x.Key == small.Key);
+        var runningItem = inspected.Queue.Blocks.Single(x => x.Key == running.Key);
+        Require(smallItem.ResumeGuardLabel == "[ПРОПУЩЕН <6 КАДРОВ]" &&
+            smallItem.PrimaryFrameCount == 5 && smallItem.ContextFrameCount == 0,
+            "Pooled inspection UI must show the explicit skipped-under-six status and Primary/Context counts.");
+        Require(runningItem.ResumeGuardLabel == "[В РАБОТЕ]" &&
+            runningItem.PrimaryFrameCount == 6 && runningItem.ContextFrameCount == 2 &&
+            runningItem.ImagePaths.Count == 8,
+            "Pooled inspection UI must expose the running status and the complete Primary/Context frame inventory.");
+        Require(string.Equals(runningItem.WorkspacePath, latestRunWorkspace, StringComparison.OrdinalIgnoreCase) &&
+            runningItem.OutputSummary.Contains("database.db=есть", StringComparison.Ordinal) &&
+            runningItem.PlannerParameters.Contains("Ярус H=2", StringComparison.Ordinal),
+            "Pooled inspection must resolve the latest preserved _RUN_ workspace and expose planner/output details.");
     }
 
     private static void TestResumePrefersLatestTopUpDatabase(string root)
