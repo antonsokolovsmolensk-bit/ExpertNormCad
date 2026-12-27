@@ -27,6 +27,7 @@ try
     TestPhotogrammetryWatchdogPolicy();
     TestSmartFrameFilter(root);
     TestGeoreference(root);
+    TestColmapBinaryImageNameReader(root);
     TestLocalCoordinatesIndex(root);
     TestColmapPosePriors(root);
     TestCaptureProfileResolver(root);
@@ -3621,11 +3622,25 @@ sealed class DisposableRaySet : IDisposable
 }
 
 
+static void TestColmapBinaryImageNameReader(string root)
+{
+    string path = Path.Combine(root, "colmap-images-binary-fixture.bin");
+    using (var stream = File.Create(path))
+    using (var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: false))
+    {
+        writer.Write((ulong)1); // num_images
+        writer.Write(7); // image_id
+        writer.Write(1.0); writer.Write(0.0); writer.Write(0.0); writer.Write(0.0); // qvec
+        writer.Write(0.0); writer.Write(0.0); writer.Write(0.0); // tvec
+        writer.Write(3); // camera_id
+        writer.Write(Encoding.UTF8.GetBytes("task_01/frame_0007.jpg"));
+        writer.Write((byte)0); // null-terminated image name
+        writer.Write((ulong)2); // num_points2D
+        writer.Write(10.0); writer.Write(20.0); writer.Write((long)-1);
+        writer.Write(30.0); writer.Write(40.0); writer.Write((long)1234);
+    }
 
-
-
-
-
-
-
-
+    var names = Hce600ColmapGeoreference.ReadRegisteredImageNamesFromBinary(path);
+    Require(names.Count == 1 && names[0] == "task_01/frame_0007.jpg",
+        "COLMAP images.bin fallback must parse registered image names and skip point observations correctly.");
+}
