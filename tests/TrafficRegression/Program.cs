@@ -645,7 +645,7 @@ try
     var stabilizedGateDetector = new TrafficGateCrossingDetector(hysteresisPixels: 1, minimumSpeedPixelsPerSecond: 0.1);
     var staticRoadGate = new TrafficGate(0, 150, 300, 150);
     TrafficTrackedObject RoadTrack(double y) => new("CAMERA-SHAKE-TRACK",
-        new TrafficBoundingBox(90, y - 10, 110, y + 10), .9, 2, "car", 1);
+        new TrafficBoundingBox(90, y - 20, 110, y), .9, 2, "car", 1);
     Require(stabilizedGateDetector.Observe("STABLE", staticRoadGate, RoadTrack(140), 0) is null,
         "A vehicle above the gate must not be counted before crossing.");
     var cameraShift = new TrafficAffineTransform(1, 0, 0, 0, 1, 10);
