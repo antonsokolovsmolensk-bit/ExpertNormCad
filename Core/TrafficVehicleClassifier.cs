@@ -47,6 +47,24 @@ public static class TrafficVehicleClassifier
         };
     }
 
+    /// <summary>Demotes only low-confidence compact truck detections to passenger cars.</summary>
+    public static TrafficVehicleCategory RefineDetectorCategory(
+        string detectorLabel, double confidence, TrafficBoundingBox box, int frameWidth, int frameHeight)
+    {
+        if (!string.Equals(detectorLabel, "truck", StringComparison.OrdinalIgnoreCase) ||
+            !double.IsFinite(confidence) || confidence >= 0.70 || !box.IsValid ||
+            frameWidth <= 0 || frameHeight <= 0)
+            return MapCategory(detectorLabel);
+
+        double aspect = box.Width / Math.Max(1.0, box.Height);
+        double relativeWidth = box.Width / frameWidth;
+        double relativeHeight = box.Height / frameHeight;
+        bool compactPassengerProfile = aspect <= 2.35 && relativeWidth <= 0.32 && relativeHeight <= 0.24;
+        return compactPassengerProfile
+            ? TrafficVehicleCategory.PassengerCar
+            : TrafficVehicleCategory.TwoAxleHeavyTruck;
+    }
+
     public static TrafficVehicleCategory MapTruckCategory(int? axleCount) => axleCount switch
     {
         >= 5 => TrafficVehicleCategory.FivePlusAxleRoadTrain,
