@@ -67,18 +67,22 @@ public static class Hce600PooledResumeInspection
             if (georef.IsReady) georefReady++;
 
             string detail = $"COLMAP DB={(hasDatabase ? "да" : "нет")}; sparse={(hasSparse || hasSparseText ? "да" : "нет")}; undistorted images={(hasColmapDense ? "да" : "нет")}; OpenMVS scene={(hasScene ? "да" : "нет")}; dense PLY={(hasDense ? "да" : "нет")}; georeference QA={(georef.IsReady ? "PASS" : "нет")}. ";
-            string status = georef.IsReady
-                ? "[ГОТОВ] " + detail + $"Вершин: {georef.VertexCount:N0}."
-                : hasDense ? "[DENSE ГОТОВ — ДОПРИВЯЗКА] " + detail + georef.Reason
-                : hasScene ? "[OPENMVS SCENE ГОТОВА] " + detail
-                : hasColmapDense ? "[COLMAP DENSE ГОТОВ] " + detail
-                : hasSparse || hasSparseText ? "[COLMAP SPARSE ГОТОВ] " + detail
-                : hasDatabase ? "[COLMAP DB ГОТОВА] " + detail
-                : "[ОЖИДАЕТ] " + detail;
-
             manifest.States.TryGetValue(block.Key, out var savedState);
             bool needsReview = string.Equals(savedState?.Status, "NEEDS_REVIEW", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(savedState?.Status, "FAILED", StringComparison.OrdinalIgnoreCase);
+            int totalFrames = block.Primary.Count + block.Context.Count;
+            string savedStatus = savedState?.Status ?? "PENDING";
+            string label = string.Equals(savedStatus, "RUNNING", StringComparison.OrdinalIgnoreCase) ? "[В РАБОТЕ]"
+                : totalFrames < 6 ? "[ПРОПУЩЕН <6 КАДРОВ]"
+                : needsReview ? "[ОШИБКА]"
+                : georef.IsReady || string.Equals(savedStatus, "COMPLETED", StringComparison.OrdinalIgnoreCase) ? "[ГОТОВО]"
+                : "[ОЖИДАЕТ]";
+            string outputs = $"database.db={(hasDatabase ? "есть" : "нет")}; sparse={(hasSparse || hasSparseText ? "есть" : "нет")}; " +
+                $"undistorted={(hasColmapDense ? "есть" : "нет")}; scene.mvs={(hasScene ? "есть" : "нет")}; " +
+                $"dense.ply={(hasDense ? "есть" : "нет")}; georef QA={(georef.IsReady ? "PASS" : "нет")}";
+            string planner = $"Ярус H={block.HeightLayer}; yaw sector={block.YawSector}; cell E/N={block.CellE}/{block.CellN}; " +
+                $"CoordinateContext={block.CoordinateContext}; bridge/context-only={(block.IsBridge ? "да" : "нет")}.";
+            string status = label + " " + detail + outputs + (georef.IsReady ? $" Вершин: {georef.VertexCount:N0}." : " " + georef.Reason);
             var item = new Hce600QueueBlockState
             {
                 Key = block.Key,
@@ -87,10 +91,19 @@ public static class Hce600PooledResumeInspection
                 Selected = false,
                 Fingerprint = savedState?.Fingerprint ?? string.Empty,
                 Error = string.IsNullOrWhiteSpace(savedState?.Error) ? null : savedState.Error,
-                ResumeGuardLabel = georef.IsReady ? "[ГОТОВ]" : hasDense || needsReview ? "[ДОПРИВЯЗКА]" : "[ПРОДОЛЖИТЬ]",
-                ResumeGuardReason = needsReview
-                    ? status + " Saved pooled state=" + savedState!.Status + ". " + (savedState.Error ?? string.Empty)
-                    : status
+                PrimaryFrameCount = block.Primary.Count,
+                ContextFrameCount = block.Context.Count,
+                BlockType = block.IsBridge ? "Связующий / только контекст" : "Основной блок",
+                WorkspacePath = workspace,
+                OutputSummary = outputs,
+                PlannerParameters = planner,
+                ImagePaths = block.Primary.Concat(block.Context).ToList(),
+                ResumeGuardLabel = label,
+                ResumeGuardReason = status + Environment.NewLine + planner + Environment.NewLine +
+                    "Workspace: " + workspace + Environment.NewLine +
+                    "Выходы: " + outputs + Environment.NewLine +
+                    "Сохранённый статус: " + savedStatus + Environment.NewLine +
+                    (string.IsNullOrWhiteSpace(savedState?.Error) ? string.Empty : "Ошибка: " + savedState.Error)
             };
             queue.Blocks.Add(item);
             progress?.Invoke($"Pooled read-only: {block.Key}: {status}");
