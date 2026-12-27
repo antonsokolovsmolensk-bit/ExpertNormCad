@@ -1488,11 +1488,8 @@ public static partial class Hce600BlockStitchEngine
                 return "SKIPPED: path resolves to the shared Global Graph database.";
 
             bool removed = false;
-            if (File.Exists(database))
-            {
-                File.Delete(database);
-                removed = true;
-            }
+            // Remove SQLite sidecars first. If Windows reports a lock, retain the main DB
+            // rather than leaving a successfully deleted DB with orphaned WAL/SHM files.
             foreach (string sidecar in new[] { database + "-wal", database + "-shm" })
             {
                 if (File.Exists(sidecar))
@@ -1500,6 +1497,11 @@ public static partial class Hce600BlockStitchEngine
                     File.Delete(sidecar);
                     removed = true;
                 }
+            }
+            if (File.Exists(database))
+            {
+                File.Delete(database);
+                removed = true;
             }
             return removed
                 ? "SUCCESS: disposable block database.db and any -wal/-shm sidecars removed; shared _IMAGE_TASK_GRAPH/database.db and dense results preserved."

@@ -104,6 +104,11 @@ jobs:
           if ($null -eq $wrapper -or $null -eq $cli) { throw "COLMAP 4.1.1 archive does not contain COLMAP.bat and colmap.exe." }
           $probe = Start-Process -FilePath $env:ComSpec -ArgumentList @("/d", "/c", "`"$($wrapper.FullName)`" -h") -PassThru -Wait -NoNewWindow
           if ($probe.ExitCode -notin @(0, 1)) { throw "COLMAP 4.1.1 CLI failed to initialize. ExitCode=$($probe.ExitCode)" }
+          $imageDeleterHelp = & $wrapper.FullName image_deleter -h 2>&1 | Out-String
+          $imageDeleterExit = $LASTEXITCODE
+          if ($imageDeleterExit -notin @(0, 1)) { throw "COLMAP 4.1.1 image_deleter command is unavailable. ExitCode=$imageDeleterExit" }
+          if ($imageDeleterHelp -notmatch "image_names_path") { throw "COLMAP 4.1.1 image_deleter does not expose --image_names_path required for the RTK-derived model." }
+          Write-Host "COLMAP 4.1.1 image_deleter --image_names_path option passed CLI smoke test."
           "COLMAP_RUNTIME_ROOT=$extract" >> $env:GITHUB_ENV
           "COLMAP_ARCHIVE_PATH=$archive" >> $env:GITHUB_ENV
           "COLMAP_SHA256=$actualSha256" >> $env:GITHUB_ENV
