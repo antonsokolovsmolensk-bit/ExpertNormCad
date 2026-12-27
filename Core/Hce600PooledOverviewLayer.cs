@@ -39,7 +39,7 @@ public static class Hce600PooledOverviewLayer
         File.Move(temporary, target, overwrite: true);
         var metadata = new
         {
-            schemaVersion = 1,
+            schemaVersion = 2,
             layerName = LayerName,
             displayLabel = DisplayLabel,
             blockKey,
@@ -132,7 +132,7 @@ public static class Hce600PooledOverviewLayer
             File.Move(temporary, combined, overwrite: true);
             var metadata = new
             {
-                schemaVersion = 1,
+                schemaVersion = 2,
                 layerName = LayerName,
                 displayLabel = DisplayLabel,
                 coordinateStatus = entries[0].Status,
