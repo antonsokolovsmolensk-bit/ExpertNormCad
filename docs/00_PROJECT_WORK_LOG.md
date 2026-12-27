@@ -2591,3 +2591,12 @@ Follow-up: successful legacy/base and versioned `<BlockId>_RUN_*` workspaces are
 - Manual category and axle corrections remain in the object-scoped Traffic SQLite store and vehicle exemplar memory. Axle values are constrained to integer buckets 2–6 (6 means 6+); automatic outliers are rejected. Manual include/exclude decisions for paired-gate candidates are persisted through the same review transaction.
 - Track ID sorting compares numeric suffixes rather than lexical text. The lower ПОС АД summary exposes the direction display value and aggregates equal gate/interval/direction/category/axle rows.
 - Regression fixtures cover translated road texture and gate transform, paired-gate confirmation/unmatched candidate behavior, manual count persistence, axle range, and existing category/axle correction behavior. Real-video acceptance remains separate from synthetic regression and requires the field video 1.mp4 (2560×1440).
+
+## 2026-12-28 — RunId 20261227_140744_892_a5a7a815: COLMAP 4.1.1 aligner and dense fallback
+
+- Located the submitted diagnostic upload in the private diagnostics repository and matched the run by RunId. The Block 0001 log shows model_converter succeeded, then model_aligner exited with code 1 in 219 ms on unrecognised option --estimate_scale. The Block 0002 exhaustive missing-pairs importer completed with exit code 0.
+- Removed the obsolete --estimate_scale argument from the pooled aligner builder. Windows CI now interrogates the actual COLMAP 4.1.1 model_aligner -h output. An old HCE600 regression assertion that still expected the removed argument was corrected.
+- Added a Sim3 transform reader for COLMAP's eight-value scale qw qx qy qz tx ty tz file and a PLY regression for scale + translation.
+- Added pre-alignment local OpenMVS dense generation and project-overview registration. When there are no RTK exclusions, the saved COLMAP Sim3 is applied to this PLY. When RTK exclusions exist, the final dense cloud is rebuilt from the filtered sparse model. The local unregistered PLY remains as a fallback if downstream alignment/QA fails.
+- Existing saved-block Resume logic is retained: validated database.db + sparse_mapper/0 skip feature matching and mapper. Existing run folders, shared graph DB, and source photos are not rewritten.
+- Validation status: Windows CI is required on the final commit; do not publish a control ZIP until all raster, HCE600, and Traffic/SQLite regression suites pass.
