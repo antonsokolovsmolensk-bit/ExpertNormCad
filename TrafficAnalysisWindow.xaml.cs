@@ -198,7 +198,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         VerifySha256(path);
         var contract = new TrafficYoloXModelContract(640, 640, "images", "output",
             CocoClasses, DecodeInInference: false, Strides: new[] { 8, 16, 32 },
-            ConfidenceThreshold: 0.15, NmsThreshold: 0.65, ClassAgnosticNms: false);
+            ConfidenceThreshold: 0.15, NmsThreshold: 0.45, ClassAgnosticNms: false);
         var manifest = new TrafficYoloXModelManifest(
             "YOLOX-S", ModelVersion, ModelSha256,
             "COCO 2017; dataset/source image terms apply; model artifact separately licensed by OpenCV Zoo",

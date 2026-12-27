@@ -165,6 +165,7 @@ public sealed class TrafficYoloXOnnxAdapter
 
     private IReadOnlyList<TrafficYoloXDetection> ApplyNms(IEnumerable<TrafficYoloXDetection> detections)
     {
+        const double crossClassCarTruckIouThreshold = 0.65;
         var kept = new List<TrafficYoloXDetection>();
         foreach (var item in detections.OrderByDescending(d => d.Confidence))
         {
@@ -174,14 +175,14 @@ public sealed class TrafficYoloXOnnxAdapter
                 if (iou <= _contract.NmsThreshold) return false;
                 if (_contract.ClassAgnosticNms || existing.ClassId == item.ClassId) return true;
 
-                // Cross-class car/truck suppression uses the configured 0.65 IoU threshold,
-                // so partially overlapping vehicles are not discarded as near-duplicates.
+                // Preserve the normal class-aware NMS threshold for same-class duplicates;
+                // cross-class car/truck suppression is deliberately weaker at IoU 0.65.
                 bool carTruckPair =
                     (string.Equals(existing.Label, "car", StringComparison.OrdinalIgnoreCase) &&
                      string.Equals(item.Label, "truck", StringComparison.OrdinalIgnoreCase)) ||
                     (string.Equals(existing.Label, "truck", StringComparison.OrdinalIgnoreCase) &&
                      string.Equals(item.Label, "car", StringComparison.OrdinalIgnoreCase));
-                return carTruckPair && iou >= _contract.NmsThreshold &&
+                return carTruckPair && iou >= crossClassCarTruckIouThreshold &&
                     existing.Confidence - item.Confidence >= 0.08;
             });
             if (!suppressed) kept.Add(item);

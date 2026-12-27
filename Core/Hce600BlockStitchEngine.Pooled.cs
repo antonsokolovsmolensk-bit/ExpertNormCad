@@ -128,6 +128,8 @@ public static partial class Hce600BlockStitchEngine
 
         string source = Path.GetFullPath(sourceRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         string output = Path.GetFullPath(outputRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string? pooledGlobalRetentionParent = null;
+        string? pooledGlobalProtectedPrevious = null;
         DirectoryInfo? protectedAncestor = null;
         for (DirectoryInfo? current = new DirectoryInfo(output); current is not null; current = current.Parent)
         {
@@ -148,10 +150,9 @@ public static partial class Hce600BlockStitchEngine
             output = Path.GetFullPath(outputRoot);
             if (protectedAncestor.Name.Equals("HCE600_Stitch_Pooled", StringComparison.OrdinalIgnoreCase))
             {
-                string protectedBlockOneRun = Path.Combine(parent,
+                pooledGlobalRetentionParent = parent;
+                pooledGlobalProtectedPrevious = Path.Combine(parent,
                     "HCE600_Stitch_Pooled_GLOBAL_20261227_070123_044");
-                string retention = CleanupOldPooledGlobalRuns(parent, outputRoot, protectedBlockOneRun);
-                progress?.Report("Global Graph retention: " + retention);
             }
             progress?.Report("Защищённая папка старой очереди не изменяется. Новый Global Graph run будет записан отдельно: " + outputRoot);
         }
@@ -191,6 +192,12 @@ public static partial class Hce600BlockStitchEngine
             throw new FileNotFoundException("OpenMVS runtime не найден. Укажите каталог bin в Настройках или Tools/OpenMVS.");
 
         using var lease = await Task.Run(() => GroundColmapProcessSupervisor.BeginOperation(), token);
+        if (pooledGlobalRetentionParent is not null && pooledGlobalProtectedPrevious is not null)
+        {
+            string retention = CleanupOldPooledGlobalRuns(
+                pooledGlobalRetentionParent, outputRoot, pooledGlobalProtectedPrevious);
+            progress?.Report("Global Graph retention: " + retention);
+        }
         using var resourceMonitor = ComputerPerformanceMonitor.Start("HCE600 — pooled block processing",
             snapshot => progress?.Report("[РЕСУРСЫ] " + snapshot));
         Directory.CreateDirectory(outputRoot);
@@ -1555,7 +1562,9 @@ public static partial class Hce600BlockStitchEngine
                         warnings.Add(Path.GetFileName(candidate) + ": skipped reparse point");
                         continue;
                     }
-                    Directory.Delete(candidate, recursive: true);
+                    Hce600BlockFileMutation.ExecuteWithAttributeResetRetry(
+                        () => Directory.Delete(candidate, recursive: true), candidate,
+                        maxAttempts: 3, retryDelayMilliseconds: 200);
                     removed++;
                 }
                 catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)

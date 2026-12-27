@@ -443,6 +443,13 @@ try
     var crossClassSuppressed = crossClassAdapter.Decode(carTruckOverlap, 2, decodeTransform);
     Require(crossClassSuppressed.Count == 1 && crossClassSuppressed[0].Label == "car",
         "Near-identical car/truck cross-class detections must keep the more confident class.");
+    float[] carTruckPartialOverlap =
+    {
+        50, 50, 30, 20, .95f, .95f, .05f, .01f,
+        60, 50, 30, 20, .95f, .05f, .70f, .01f
+    };
+    Require(crossClassAdapter.Decode(carTruckPartialOverlap, 2, decodeTransform).Count == 2,
+        "Cross-class car/truck detections with IoU below 0.65 must both survive to preserve partially occluded vehicles.");
     float[] carBusOverlap =
     {
         50, 50, 30, 20, .95f, .95f, .01f, .01f,

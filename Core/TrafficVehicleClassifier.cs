@@ -89,7 +89,7 @@ public static class TrafficVehicleClassifier
         // Wheel-arch Hough candidates are only a rough visual hint, not a dependable axle count.
         // Trucks, road trains, minibuses and buses therefore always require human confirmation.
         bool review = axleReviewApplies;
-        bool axleCountOutOfRange = axle.EstimatedAxleCount is < 2 or > 6;
+        bool axleCountOutOfRange = !defaultTwoAxles && axle.EstimatedAxleCount is < 2 or > 6;
         string reason = !review ? (axleCountOutOfRange ? "AXLE_COUNT_OUT_OF_RANGE" : string.Empty) :
             lowCategoryConfidence ? "LOW_CATEGORY_CONFIDENCE" :
             axle.WheelsOccluded ? "WHEELS_OCCLUDED" :
