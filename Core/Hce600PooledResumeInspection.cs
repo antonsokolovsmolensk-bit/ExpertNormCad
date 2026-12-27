@@ -35,7 +35,6 @@ public static class Hce600PooledResumeInspection
 
         progress?.Invoke("Читаю pooled-queue-state.v2.json (только чтение)…");
         var manifest = Hce600PooledManifestStore.Load(root);
-        string blocksRoot = Path.Combine(root, "_PROCESS_QUEUE", "POOLED_BLOCKS");
         var queue = new Hce600QueueState();
         int colmapReady = 0, openMvsReady = 0, denseReady = 0, georefReady = 0;
 
