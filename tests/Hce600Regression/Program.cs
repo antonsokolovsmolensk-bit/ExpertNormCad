@@ -82,6 +82,7 @@ try
     TestHce600PooledGeoreferenceEndToEnd(root);
     TestHce600RansacSim3(root);
     TestHce600ColmapBinarySim3(root);
+    TestHce600ColmapBinaryFilter(root);
     TestHce600PooledZoneSplitter(root);
     TestHce600PooledFrameIntake(root);
     TestHce600Pooled26TaskIntake(root);
@@ -4199,6 +4200,156 @@ static void TestHce600ColmapBinarySim3(string root)
     Require(!File.Exists(Path.Combine(aligned, "images.txt")) &&
             !Directory.Exists(Path.Combine(root, "sparse_aligned_full_TXT_BUILD")),
         "Binary sparse alignment must not create an intermediate TXT model for TXT-to-BIN conversion.");
+}
+
+static void TestHce600ColmapBinaryFilter(string root)
+{
+    const int sourceImages = 600;
+    const int excludedImages = 283;
+    const int retainedImages = sourceImages - excludedImages;
+    const int ringPoints = retainedImages;
+    const ulong invalidPoint = ulong.MaxValue;
+    string source = Path.Combine(root, "binary-rtk-filter-source");
+    string filtered = Path.Combine(root, "binary-rtk-filtered");
+    string excludedPath = Path.Combine(root, "HCE600_RTK_EXCLUDE_IMAGE_NAMES.txt");
+    Directory.CreateDirectory(source);
+
+    using (var writer = new BinaryWriter(File.Create(Path.Combine(source, "cameras.bin"))))
+    {
+        writer.Write((ulong)1);
+        writer.Write(1); writer.Write(0); writer.Write((ulong)640); writer.Write((ulong)480);
+        writer.Write(500d); writer.Write(320d); writer.Write(240d);
+    }
+    using (var writer = new BinaryWriter(File.Create(Path.Combine(source, "images.bin"))))
+    {
+        writer.Write((ulong)sourceImages);
+        for (int i = 0; i < sourceImages; i++)
+        {
+            int imageId = i + 1;
+            writer.Write(imageId);
+            writer.Write(1d); writer.Write(0d); writer.Write(0d); writer.Write(0d);
+            // sparse_aligned_full_ransac already stores MSK-25 camera poses.
+            writer.Write(-(1399000d + i)); writer.Write(-468000d); writer.Write(-155d);
+            writer.Write(1);
+            string name = "frame_" + i.ToString("D4", CultureInfo.InvariantCulture) + ".jpg";
+            writer.Write(Encoding.UTF8.GetBytes(name)); writer.Write((byte)0);
+            writer.Write((ulong)3);
+            if (i < excludedImages)
+            {
+                writer.Write(0d); writer.Write(0d); writer.Write(i == 0 ? 9999UL : invalidPoint);
+                writer.Write(1d); writer.Write(1d); writer.Write(invalidPoint);
+                writer.Write(2d); writer.Write(2d); writer.Write(invalidPoint);
+            }
+            else
+            {
+                int local = i - excludedImages;
+                ulong nextPoint = (ulong)(1000 + local);
+                ulong previousPoint = (ulong)(1000 + ((local + retainedImages - 1) % retainedImages));
+                writer.Write(0d); writer.Write(0d); writer.Write(nextPoint);
+                writer.Write(1d); writer.Write(1d); writer.Write(previousPoint);
+                writer.Write(2d); writer.Write(2d); writer.Write(local == 0 ? 9999UL : invalidPoint);
+            }
+        }
+    }
+    using (var writer = new BinaryWriter(File.Create(Path.Combine(source, "points3D.bin"))))
+    {
+        writer.Write((ulong)(ringPoints + 1));
+        for (int i = 0; i < ringPoints; i++)
+        {
+            ulong pointId = (ulong)(1000 + i);
+            int firstImage = excludedImages + i + 1;
+            int secondImage = excludedImages + ((i + 1) % retainedImages) + 1;
+            writer.Write(pointId);
+            writer.Write(1399000d + i); writer.Write(468000d + i); writer.Write(155d);
+            writer.Write((byte)100); writer.Write((byte)110); writer.Write((byte)120);
+            writer.Write(0.1d);
+            writer.Write((ulong)2);
+            writer.Write(firstImage); writer.Write(0);
+            writer.Write(secondImage); writer.Write(1);
+        }
+        writer.Write(9999UL);
+        writer.Write(1399500d); writer.Write(468500d); writer.Write(155d);
+        writer.Write((byte)1); writer.Write((byte)2); writer.Write((byte)3);
+        writer.Write(0.5d);
+        writer.Write((ulong)2);
+        writer.Write(284); writer.Write(2); // one retained observation
+        writer.Write(1); writer.Write(0);   // one excluded observation
+    }
+    File.WriteAllLines(excludedPath, Enumerable.Range(0, excludedImages)
+        .Select(i => "frame_" + i.ToString("D4", CultureInfo.InvariantCulture) + ".jpg"),
+        new UTF8Encoding(false));
+
+    byte[] camerasBefore = File.ReadAllBytes(Path.Combine(source, "cameras.bin"));
+    var stats = Hce600ColmapBinaryFilter.FilterModel(source, filtered, excludedPath);
+    Require(stats.Cameras == 1 && stats.SourceImages == sourceImages &&
+            stats.RetainedImages == retainedImages && stats.ExcludedImages == excludedImages,
+        "C# RTK filter must remove exactly 283 excluded images from the MSK-25 binary sparse model.");
+    Require(stats.SourcePoints == ringPoints + 1 && stats.RetainedPoints == ringPoints &&
+            stats.RemovedPoints == 1 && stats.SourceTrackElements == (ulong)(ringPoints * 2 + 2) &&
+            stats.RetainedTrackElements == (ulong)(ringPoints * 2) &&
+            stats.ClearedImageObservations == 1,
+        "C# RTK filter must remove points with fewer than two surviving observations and repair dangling image observations.");
+    Require(camerasBefore.SequenceEqual(File.ReadAllBytes(Path.Combine(filtered, "cameras.bin"))),
+        "RTK binary filter must copy cameras.bin byte-for-byte.");
+    Require(!File.Exists(Path.Combine(filtered, "images.txt")) &&
+            !File.Exists(Path.Combine(filtered, "points3D.txt")),
+        "RTK binary filter must not serialize the filtered model through TXT.");
+
+    var retainedObservationMap = new Dictionary<(int ImageId, int Point2DIndex), ulong>();
+    using (var reader = new BinaryReader(File.OpenRead(Path.Combine(filtered, "images.bin"))))
+    {
+        Require(reader.ReadUInt64() == retainedImages, "Filtered images.bin has the wrong image count.");
+        for (int i = 0; i < retainedImages; i++)
+        {
+            int imageId = reader.ReadInt32();
+            _ = reader.ReadDouble(); _ = reader.ReadDouble(); _ = reader.ReadDouble(); _ = reader.ReadDouble();
+            double tx = reader.ReadDouble(), ty = reader.ReadDouble(), tz = reader.ReadDouble();
+            int cameraId = reader.ReadInt32();
+            string name = ReadBinaryNullTerminatedUtf8(reader);
+            ulong observations = reader.ReadUInt64();
+            Require(imageId == excludedImages + i + 1 && cameraId == 1 &&
+                    name == "frame_" + (excludedImages + i).ToString("D4", CultureInfo.InvariantCulture) + ".jpg" &&
+                    Math.Abs(tx + (1399000d + excludedImages + i)) < 1e-6 &&
+                    Math.Abs(ty + 468000d) < 1e-6 && Math.Abs(tz + 155d) < 1e-6 &&
+                    observations == 3,
+                "Filtered image records must retain their original names, camera poses and observation counts in MSK-25.");
+            for (int j = 0; j < 3; j++)
+            {
+                _ = reader.ReadDouble(); _ = reader.ReadDouble();
+                ulong pointId = reader.ReadUInt64();
+                if (pointId != invalidPoint)
+                    retainedObservationMap[(imageId, j)] = pointId;
+                if (i == 0 && j == 2)
+                    Require(pointId == invalidPoint, "A retained image must not reference a 3D point discarded with its excluded-camera track.");
+            }
+        }
+        Require(reader.BaseStream.Position == reader.BaseStream.Length, "Filtered images.bin contains trailing data.");
+    }
+
+    using (var reader = new BinaryReader(File.OpenRead(Path.Combine(filtered, "points3D.bin"))))
+    {
+        Require(reader.ReadUInt64() == ringPoints, "Filtered points3D.bin has the wrong point count.");
+        for (int i = 0; i < ringPoints; i++)
+        {
+            ulong pointId = reader.ReadUInt64();
+            double x = reader.ReadDouble(), y = reader.ReadDouble(), z = reader.ReadDouble();
+            _ = reader.ReadByte(); _ = reader.ReadByte(); _ = reader.ReadByte(); _ = reader.ReadDouble();
+            ulong trackLength = reader.ReadUInt64();
+            Require(pointId == (ulong)(1000 + i) && trackLength == 2 &&
+                    Math.Abs(x - (1399000d + i)) < 1e-6 &&
+                    Math.Abs(y - (468000d + i)) < 1e-6 && Math.Abs(z - 155d) < 1e-6,
+                "Filtered points3D.bin must retain only points with two surviving observations and preserve MSK-25 coordinates.");
+            for (int j = 0; j < 2; j++)
+            {
+                int imageId = reader.ReadInt32();
+                int point2DIndex = reader.ReadInt32();
+                Require(retainedObservationMap.TryGetValue((imageId, point2DIndex), out ulong observedPoint) &&
+                        observedPoint == pointId,
+                    "Every retained 3D track element must reference the reciprocal point3D observation in images.bin.");
+            }
+        }
+        Require(reader.BaseStream.Position == reader.BaseStream.Length, "Filtered points3D.bin contains trailing data.");
+    }
 }
 
 static string ReadBinaryNullTerminatedUtf8(BinaryReader reader)

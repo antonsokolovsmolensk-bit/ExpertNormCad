@@ -162,7 +162,7 @@ public static class Hce600PooledSparseModelQa
                 heightWarnAtOrBelow = HeightRejectThresholdMeters,
                 rejectAboveEitherAxisLimit = true
             },
-            policy = "PASS: plan <= 0.05 m and height <= 0.08 m. WARN_KEEP: plan <= 0.10 m and height <= 0.10 m when PASS is not met; retain in WORKING with an explicit warning. REJECT: plan > 0.10 m or height > 0.10 m; remove only from the derivative OpenMVS model through image_deleter. Missing RTK is not an outlier and remains available for anchor review.",
+            policy = "PASS: plan <= 0.05 m and height <= 0.08 m. WARN_KEEP: plan <= 0.10 m and height <= 0.10 m when PASS is not met; retain in WORKING with an explicit warning. REJECT: plan > 0.10 m or height > 0.10 m; remove only from the derivative OpenMVS model through the C# binary sparse-model filter. Missing RTK is not an outlier and remains available for anchor review.",
             summary = new { report.RegisteredCameras, report.WithRtk, report.Accepted, report.WarningKept, report.ExclusionCandidates, report.WithoutRtk },
             cameras = report.Rows
         }, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));

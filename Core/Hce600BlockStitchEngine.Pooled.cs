@@ -1471,17 +1471,21 @@ public static partial class Hce600BlockStitchEngine
                         if (Directory.Exists(filteredModel))
                             Hce600BlockFileMutation.ExecuteWithAttributeResetRetry(
                                 () => Directory.Delete(filteredModel, recursive: true), filteredModel);
-                        await Run(colmap, new[]
-                        {
-                            "image_deleter", "--input_path", selectedModel,
-                            "--output_path", filteredModel,
-                            "--image_names_path", excludedNames
-                        }, workspace, token, "POOLED", blockNumber, "pooled_image_deleter_rtk_filter", progress);
+
+                        var filterStats = Hce600ColmapBinaryFilter.FilterModel(
+                            selectedModel, filteredModel, excludedNames);
                         if (!File.Exists(Path.Combine(filteredModel, "images.bin")) ||
                             !File.Exists(Path.Combine(filteredModel, "cameras.bin")) ||
                             !File.Exists(Path.Combine(filteredModel, "points3D.bin")))
-                            throw new InvalidDataException("COLMAP image_deleter не создал полную производную sparse_openmvs_filtered модель.");
-    
+                            throw new InvalidDataException("C# binary RTK filter did not create a complete sparse_openmvs_filtered model.");
+                        report.Add($"  C# binary RTK filter: images={filterStats.RetainedImages}/{filterStats.SourceImages}; " +
+                            $"excluded={filterStats.ExcludedImages}; points={filterStats.RetainedPoints}/{filterStats.SourcePoints}; " +
+                            $"tracks={filterStats.RetainedTrackElements}/{filterStats.SourceTrackElements}; " +
+                            $"cleared dangling 2D references={filterStats.ClearedImageObservations}; " +
+                            "cameras.bin copied unchanged; external COLMAP image_deleter was not invoked.");
+
+                        // Keep the established read-only TXT export for the existing graph/coverage QA.
+                        // Filtering and track repair themselves are performed entirely on the BIN model above.
                         string filteredTxt = Path.Combine(workspace, "sparse_openmvs_filtered_txt");
                         Directory.CreateDirectory(filteredTxt);
                         await Run(colmap, new[]
@@ -1492,19 +1496,20 @@ public static partial class Hce600BlockStitchEngine
                         string filteredImagesTxt = Path.Combine(filteredTxt, "images.txt");
                         string filteredPointsTxt = Path.Combine(filteredTxt, "points3D.txt");
                         if (!File.Exists(filteredImagesTxt) || !File.Exists(filteredPointsTxt))
-                            throw new InvalidDataException("Не удалось экспортировать sparse_openmvs_filtered для проверки целостности.");
-    
+                            throw new InvalidDataException("Не удалось экспортировать sparse_openmvs_filtered для проверки геометрии.");
+
                         var integrity = Hce600PooledSparseModelQa.EvaluateFilteredModel(
                             fullImagesTxt, fullPointsTxt, filteredImagesTxt, filteredPointsTxt);
                         string integrityPath = Path.Combine(workspace, "HCE600_SPARSE_OPENMVS_FILTER_QA.json");
                         File.WriteAllText(integrityPath,
-                            System.Text.Json.JsonSerializer.Serialize(integrity,
+                            System.Text.Json.JsonSerializer.Serialize(new { filter = filterStats, integrity },
                                 new System.Text.Json.JsonSerializerOptions { WriteIndented = true }),
                             new UTF8Encoding(false));
                         report.Add($"  sparse_openmvs_filtered integrity: valid={integrity.IsValid}; cameras={integrity.FilteredCameraCount}/{integrity.FullCameraCount}; largest component={integrity.LargestComponentCameras} ({integrity.LargestComponentShare:P1}); isolated={integrity.IsolatedCameras}; coverage={integrity.CoverageRatio:P1}; observations={integrity.TrackObservations}; QA={integrityPath}.");
                         int expectedFilteredCameras = residualReport.RegisteredCameras - residualReport.ExclusionCandidates;
-                        if (integrity.FilteredCameraCount != expectedFilteredCameras)
-                            throw new InvalidDataException($"COLMAP image_deleter removed {integrity.FullCameraCount - integrity.FilteredCameraCount} cameras, but RTK report selected {residualReport.ExclusionCandidates}; filtered model was rejected and OpenMVS will not run.");
+                        if (filterStats.RetainedImages != (ulong)expectedFilteredCameras ||
+                            integrity.FilteredCameraCount != expectedFilteredCameras)
+                            throw new InvalidDataException($"C# binary filter retained {filterStats.RetainedImages} images, but RTK report expected {expectedFilteredCameras}; filtered model was rejected.");
                         if (!integrity.IsValid)
                             throw new InvalidDataException("RTK-фильтрация нарушила целостность sparse-модели; OpenMVS остановлен. Полная sparse_aligned_full и отчёты сохранены. " + string.Join("; ", integrity.Failures));
                         selectedModel = filteredModel;
