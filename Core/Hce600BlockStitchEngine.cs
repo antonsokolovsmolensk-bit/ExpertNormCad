@@ -2414,21 +2414,33 @@ namespace ExpertNormCAD.Core
             if (batch) { psi.ArgumentList.Add("/d"); psi.ArgumentList.Add("/c"); psi.ArgumentList.Add(executable); }
             string[] arguments = args.ToArray();
             foreach (string arg in arguments) psi.ArgumentList.Add(arg);
-            string logDirectory = Path.Combine(cwd, "logs", "COLMAP");
+            string executableName = Path.GetFileName(executable);
+            bool isOpenMvs = executableName.Equals("DensifyPointCloud.exe", StringComparison.OrdinalIgnoreCase) ||
+                executableName.Equals("ReconstructMesh.exe", StringComparison.OrdinalIgnoreCase) ||
+                executableName.Equals("TextureMesh.exe", StringComparison.OrdinalIgnoreCase) ||
+                executableName.Equals("RefineMesh.exe", StringComparison.OrdinalIgnoreCase);
+            string engineName = isOpenMvs ? "OpenMVS" : "COLMAP";
+            string logDirectory = Path.Combine(cwd, "logs", engineName);
             Directory.CreateDirectory(logDirectory);
             string logPath = Path.Combine(logDirectory, stage + ".log");
             string context = $"pipeline=HCE600; task={taskName}; block={blockNo:D4}; stage={stage}";
-            string? activityFile = null;
-            for (int i = 0; i + 1 < arguments.Length; i++)
-                if (arguments[i] is "--database_path" or "--output_path" or "--output_dir")
-                {
-                    activityFile = Path.IsPathRooted(arguments[i + 1]) ? arguments[i + 1] : Path.GetFullPath(Path.Combine(cwd, arguments[i + 1]));
-                    break;
-                }
+            string? activityFile = isOpenMvs
+                ? (arguments.Length > 0 && Path.IsPathRooted(arguments[0])
+                    ? Path.GetDirectoryName(arguments[0]) : cwd)
+                : null;
+            if (!isOpenMvs)
+            {
+                for (int i = 0; i + 1 < arguments.Length; i++)
+                    if (arguments[i] is "--database_path" or "--output_path" or "--output_dir")
+                    {
+                        activityFile = Path.IsPathRooted(arguments[i + 1]) ? arguments[i + 1] : Path.GetFullPath(Path.Combine(cwd, arguments[i + 1]));
+                        break;
+                    }
+            }
             TimeSpan? stageTimeout = stage.Contains("matches_importer", StringComparison.OrdinalIgnoreCase)
                 ? PhotogrammetryWatchdogPolicy.MatchesImporterTimeout
                 : PhotogrammetryWatchdogPolicy.DefaultStageTimeout;
-            await PhotogrammetryProcessDiagnostics.RunAsync(psi, "COLMAP", stage, logPath, context, token,
+            await PhotogrammetryProcessDiagnostics.RunAsync(psi, engineName, stage, logPath, context, token,
                 message => progress?.Report($"Блок {blockNo}: {message}"), activityFile, stageTimeout).ConfigureAwait(false);
         }
         private static string Csv(string? value) => "\"" + (value ?? string.Empty).Replace("\"", "\"\"") + "\"";
