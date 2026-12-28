@@ -54,6 +54,56 @@ public sealed class TrafficGateCrossingDetector
         }
     }
 
+    /// <summary>
+    /// Re-seeds this gate after an interval in which camera motion was not trustworthy.
+    /// No crossing is inferred across the blind interval. Existing physical identities
+    /// are retained only for unique, high-confidence trajectory continuations.
+    /// </summary>
+    public void RebaseTracks(string gateId, TrafficGate gate,
+        IReadOnlyList<TrafficTrackedObject> tracks, double timestampSeconds)
+    {
+        if (string.IsNullOrWhiteSpace(gateId)) throw new ArgumentException("Gate ID is required.", nameof(gateId));
+        if (!gate.IsValid) throw new ArgumentException("Gate endpoints must be finite and distinct.", nameof(gate));
+        ArgumentNullException.ThrowIfNull(tracks);
+        if (!double.IsFinite(timestampSeconds) || timestampSeconds < 0)
+            throw new ArgumentOutOfRangeException(nameof(timestampSeconds));
+
+        string prefix = gateId + "|";
+        var rebased = new Dictionary<string, TrackGateState>(StringComparer.Ordinal);
+        foreach (var track in tracks)
+        {
+            if (track == null) continue;
+            string key = prefix + track.TrackId;
+            TrackGateState? previous = null;
+            if (_states.Remove(key, out var sameTrack))
+                previous = sameTrack;
+            else
+            {
+                var continuation = FindContinuation(gateId, track, timestampSeconds);
+                if (continuation.HasValue)
+                {
+                    _states.Remove(continuation.Value.Key);
+                    previous = continuation.Value.Value;
+                }
+            }
+
+            double x = track.Box.BottomCenterX;
+            double y = track.Box.BottomCenterY;
+            int side = StableSide(gate.SignedDistance(x, y));
+            rebased[key] = previous.HasValue
+                ? new TrackGateState(x, y, timestampSeconds, side, track.Box,
+                    previous.Value.PhysicalId, 0, 0, track.ClassId, track.Label)
+                : NewState(track, x, y, timestampSeconds, side);
+        }
+
+        // Drop stale observations from the blind interval, then install only the
+        // tracks actually visible in this reacquisition frame.
+        foreach (string key in _states.Keys.Where(key => key.StartsWith(prefix, StringComparison.Ordinal)).ToArray())
+            _states.Remove(key);
+        foreach (var item in rebased)
+            _states[item.Key] = item.Value;
+    }
+
     public TrafficGateCrossingEvent? Observe(
         string gateId,
         TrafficGate gate,

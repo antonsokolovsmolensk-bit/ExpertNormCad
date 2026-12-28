@@ -708,6 +708,15 @@ try
             "The stabilizer lost its trusted anchor and could not reacquire the original view after the camera returned.");
     }
 
+    // After untrusted camera motion, rebase visible tracks without fabricating a crossing.
+    var rebaseDetector = new TrafficGateCrossingDetector(hysteresisPixels: 1, minimumSpeedPixelsPerSecond: 0.1);
+    var rebaseGate = new TrafficGate(0, 50, 200, 50);
+    rebaseDetector.Observe("REBASE", rebaseGate, MakeTrack("REBASE-A", 40, 1), 0);
+    rebaseDetector.RebaseTracks("REBASE", rebaseGate,
+        new[] { MakeTrack("REBASE-B", 80, 1) }, 1.0);
+    Require(rebaseDetector.Observe("REBASE", rebaseGate, MakeTrack("REBASE-B", 90, 2), 1.1) is null,
+        "Reacquisition after an untrusted camera interval must not fabricate a crossing from the blind gap.");
+
     var stabilizedGateDetector = new TrafficGateCrossingDetector(hysteresisPixels: 1, minimumSpeedPixelsPerSecond: 0.1);
     var staticRoadGate = new TrafficGate(0, 150, 300, 150);
     TrafficTrackedObject RoadTrack(double y) => new("CAMERA-SHAKE-TRACK",

@@ -723,6 +723,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                 _gates.Any(g => g.GateId == _pairedGateSettings.ControlGateId && g.Gate.HasValue)
                     ? new TrafficPairedGateReconciler(_pairedGateSettings) : null;
             var pairRowsByKey = new Dictionary<string, TrafficCrossingRow>(StringComparer.Ordinal);
+            bool cameraMotionWasUntrusted = false;
             var progress = new Progress<TrafficVideoStreamProgress>(p =>
                 TxtTrafficStatus.Text = $"Кадр {p.ProcessedFrames:N0}; t={TimeSpan.FromSeconds(p.CurrentTimestampSeconds):hh\\:mm\\:ss}; событий {_crossings.Count:N0}.");
             var result = await TrafficVideoStreamProcessor.ProcessAsync(_videoPath,
@@ -752,13 +753,34 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                             d.Confidence, d.ClassId, d.Label)).ToArray();
                     var tracked = tracker.Update(detections);
                     var cameraMotion = cameraStabilizer.Update(bgr, tracked.Select(t => t.Box).ToArray());
+                    bool suppressCrossingsForFrame = !cameraMotion.Applied;
                     if (cameraMotion.Applied)
                     {
                         gateDetector.ApplyFrameTransform(cameraMotion.Transform);
                         foreach (var gateDefinition in _gates)
                             if (gateDefinition.CurrentFrameGate.HasValue)
                                 gateDefinition.CurrentFrameGate = cameraMotion.Transform.Apply(gateDefinition.CurrentFrameGate.Value);
+
+                        if (cameraMotionWasUntrusted)
+                        {
+                            // Do not infer vehicle movement across frames where camera
+                            // compensation was unavailable. Rebase current observations
+                            // without emitting a crossing on the reacquisition frame.
+                            foreach (var gateDefinition in _gates)
+                            {
+                                if (gateDefinition.CurrentFrameGate is not TrafficGate frameGate) continue;
+                                gateDetector.RebaseTracks(gateDefinition.GateId, frameGate,
+                                    tracked, frame.TimestampSeconds);
+                            }
+                            cameraMotionWasUntrusted = false;
+                            suppressCrossingsForFrame = true;
+                        }
                     }
+                    else
+                    {
+                        cameraMotionWasUntrusted = true;
+                    }
+
                     foreach (var item in tracked)
                     {
                         if (!_tracks.TryGetValue(item.TrackId, out var summary))
@@ -768,6 +790,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                         summary.Confidence = Math.Max(summary.Confidence, item.Confidence);
                         foreach (var gateDefinition in _gates.Where(g => g.Gate.HasValue))
                         {
+                            if (suppressCrossingsForFrame) continue;
                             var frameGate = gateDefinition.CurrentFrameGate ?? gateDefinition.Gate;
                             if (!frameGate.HasValue) continue;
                             var crossing = gateDetector.Observe(gateDefinition.GateId, frameGate.Value,
@@ -858,7 +881,8 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                     }
                     if (frame.FrameIndex % 100 == 0)
                         await Dispatcher.InvokeAsync(() => TxtTrafficStatus.Text =
-                            $"Обработано {frame.FrameIndex + 1:N0} кадров; активных TrackId: {tracked.Count}; пересечений: {_crossings.Count:N0}.");
+                            $"Обработано {frame.FrameIndex + 1:N0} кадров; активных TrackId: {tracked.Count}; пересечений: {_crossings.Count:N0}." +
+                            (suppressCrossingsForFrame ? " Створы временно не учитываются: камера не стабилизирована." : string.Empty));
                 },
                 progress, bufferCapacity: 3, cancellationToken: _cancellation.Token);
 
