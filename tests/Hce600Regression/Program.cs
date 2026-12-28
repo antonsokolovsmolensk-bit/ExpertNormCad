@@ -473,6 +473,20 @@ static void TestHce600RtkResidualPolicy(string root)
             Math.Abs(report.Rows[1].HeightResidualMeters!.Value - 0.09) < 1e-9,
         "RTK report must preserve separate planimetric and height residual values.");
 
+    string[] primaryKeys = frameNamespace.Bindings.Take(4).Select(x => x.FrameKey).ToArray();
+    Require(Hce600PooledSparseModelQa.ShouldRebuildDenseForRejectedCoreCameras(report, primaryKeys),
+        "Two REJECT cameras in a four-camera primary core must trigger filtered dense rebuild.");
+    var oneReject = report with
+    {
+        Rows = report.Rows.Select((row, index) => index == 3
+            ? row with { Status = "WARN_KEEP", ExcludeCandidate = false }
+            : row).ToArray(),
+        ExclusionCandidates = 1,
+        WarningKept = 2
+    };
+    Require(!Hce600PooledSparseModelQa.ShouldRebuildDenseForRejectedCoreCameras(oneReject, primaryKeys),
+        "A single isolated REJECT in the primary core must remain flagged without forcing a complete OpenMVS rebuild.");
+
     string csv = Path.Combine(root, "rtk-policy.csv");
     string json = Path.Combine(root, "rtk-policy.json");
     string excluded = Path.Combine(root, "rtk-policy-image-deleter.txt");
