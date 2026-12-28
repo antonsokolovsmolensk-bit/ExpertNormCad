@@ -625,15 +625,8 @@ CREATE TABLE two_view_geometries(pair_id INTEGER PRIMARY KEY, rows INTEGER NOT N
             lines[0].StartsWith(frameNamespace.Bindings[0].ColmapImageName + " 100 200 10", StringComparison.Ordinal) &&
             !lines.Any(line => line.Contains(frameNamespace.Bindings[4].ColmapImageName, StringComparison.Ordinal)),
             "model_aligner reference export must use exact namespaced COLMAP image names and only registered cameras with finite local E/N/H.");
-        var alignerArgs = Hce600BlockStitchEngine.BuildPooledModelAlignerArguments(
-            "sparse_mapper/0", "sparse_aligned_full", output, "sim3.txt");
-        Require(!alignerArgs.Contains("--estimate_scale") &&
-            alignerArgs.Contains("--alignment_type") &&
-            alignerArgs[alignerArgs.ToList().IndexOf("--alignment_type") + 1] == "custom" &&
-            alignerArgs[alignerArgs.ToList().IndexOf("--alignment_max_error") + 1] == "1.0" &&
-            alignerArgs[alignerArgs.ToList().IndexOf("--min_common_images") + 1] == "6" &&
-            alignerArgs[alignerArgs.ToList().IndexOf("--ref_is_gps") + 1] == "0",
-            "COLMAP 4.1.1 model_aligner must use custom Sim3 controls without the removed --estimate_scale option.");
+        Require(rows == 4 && lines.All(line => !string.IsNullOrWhiteSpace(line)),
+            "pooled reference export must remain deterministic and contain only registered camera references; alignment is performed by in-process RANSAC Sim3, not COLMAP model_aligner.");
     }
 
     private static void TestPooledResumeKeepsExistingBlockDatabase(string root)
