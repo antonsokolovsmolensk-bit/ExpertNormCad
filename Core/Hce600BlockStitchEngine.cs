@@ -46,12 +46,14 @@ namespace ExpertNormCAD.Core
             IReadOnlyCollection<string>? selectedPooledBlockKeys = null,
             bool useOpenClPreprocessing = false,
             Action<int>? stageChanged = null, Action<int>? stageSkipped = null,
-            Action<int, string>? stageFailed = null)
+            Action<int, string>? stageFailed = null, bool georeferenceOnly = false)
         {
             if (pooledMode)
                 return await RunPooledAsync(sourceRoot, outputRoot, matcherOverlap, maxFeatures, threads,
                     token, progress, stopAfterCurrentBlock, resumeOnly, pooledOptions, denseResolutionLevel,
-                    selectedPooledBlockKeys, useOpenClPreprocessing, stageChanged: stageChanged, stageSkipped: stageSkipped, stageFailed: stageFailed).ConfigureAwait(false);
+                    selectedPooledBlockKeys, useOpenClPreprocessing, stageChanged: stageChanged,
+                    stageSkipped: stageSkipped, stageFailed: stageFailed,
+                    georeferenceOnly: georeferenceOnly).ConfigureAwait(false);
             if (!Directory.Exists(sourceRoot)) throw new DirectoryNotFoundException("Папка HCE600 не найдена.");
             string canonicalSourceRoot = Path.GetFullPath(sourceRoot)
                 .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
