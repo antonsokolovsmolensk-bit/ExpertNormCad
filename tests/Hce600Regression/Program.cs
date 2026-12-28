@@ -2522,6 +2522,16 @@ static void TestHce600RansacSim3(string root)
     var aligned=Hce600ColmapGeoreference.ReadRegisteredCameraCenters(Path.Combine(transformed,"images.txt"));
     Require(aligned.Count==9 && aligned.Where(x=>x.ImageName!="frame_008.jpg").All(x=>double.IsFinite(x.X)&&double.IsFinite(x.Y)&&double.IsFinite(x.Z)),
         "C# Sim3 must transform COLMAP camera poses without invoking model_aligner.");
+    string localDense=Path.Combine(dir,"scene_dense.ply");
+    File.WriteAllText(localDense,"ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n12 0 1\n0 14 2\n");
+    string workingPly=Path.Combine(dir,"WORKING","block_0001_WORKING.ply");
+    Hce600RansacSim3.TransformDensePly(localDense,workingPly,fit);
+    var workingCloud=PlyPointCloudReader.Load(workingPly,maximumDisplayPoints:3);
+    Require(workingCloud.VertexCount==3 &&
+            Math.Abs(workingCloud.DisplayVertices[0].X-tx)<0.01 &&
+            Math.Abs(workingCloud.DisplayVertices[0].Y-ty)<0.01 &&
+            Math.Abs(workingCloud.DisplayVertices[0].Z-tz)<0.01,
+        "A ready local scene_dense.ply must be transformed directly into the WORKING MSK-25 category without OpenMVS.");
     string csv=Path.Combine(dir,"rtk_camera_residuals.csv"),json=Path.Combine(dir,"rtk_camera_residuals.json");
     Hce600RansacSim3.WriteResidualReports(Path.Combine(transformed,"images.txt"),refs,csv,json,fit);
     Require(File.Exists(csv)&&File.Exists(json)&&File.ReadAllText(csv).Contains("REJECT"),
