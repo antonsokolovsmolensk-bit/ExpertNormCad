@@ -77,6 +77,10 @@ public static class Hce600DenseCloudMergeEngine
             coordinateFrame = "Caller must only supply PLYs independently QA-georeferenced into the same BaseId/CorsShiftId local E/N/H context."
         }, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
 
+        string? objectResultsRoot = Hce600ReadyPlyCatalog.TryFindObjectResultsRoot(fullOutput);
+        if (objectResultsRoot != null)
+            Hce600ReadyPlyCatalog.PublishMergedCloud(objectResultsRoot, fullOutput);
+
         return new MergeResult(true,
             $"Объединено {inputPaths.Count} геопривязанных PLY, вершин {totalVertices:N0}. Перекрытия пока не дедуплицированы.",
             fullOutput, metadataPath, totalVertices, inputPaths.Count, first.Format);

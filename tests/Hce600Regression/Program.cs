@@ -78,6 +78,8 @@ try
     TestHce600PooledPlanner(root);
     TestHce600PooledOverviewLayer(root);
     TestHce600RtkResidualPolicy(root);
+    TestHce600CentimetreConnectedFilteredAcceptance(root);
+    TestHce600ReadyPlyCatalog(root);
     TestHce600PooledFrameNamespace(root);
     TestHce600PooledGeoreferenceEndToEnd(root);
     TestHce600RansacSim3(root);
@@ -4368,3 +4370,80 @@ sealed class DisposableRaySet : IDisposable
     public void Dispose() { }
 }
 
+
+
+static void TestHce600CentimetreConnectedFilteredAcceptance(string root)
+{
+    string directory = Path.Combine(root, "centimetre-connected-filtered-qa");
+    Directory.CreateDirectory(directory);
+    string fullImages = Path.Combine(directory, "full_images.txt");
+    string fullPoints = Path.Combine(directory, "full_points3D.txt");
+    string filteredImages = Path.Combine(directory, "filtered_images.txt");
+    string filteredPoints = Path.Combine(directory, "filtered_points3D.txt");
+    var full = new StringBuilder();
+    for (int i = 0; i < 1365; i++)
+    {
+        int id = i + 1;
+        full.AppendLine(FormattableString.Invariant($"{id} 1 0 0 0 {-i * 10.0:R} 0 0 1 full_{id:D4}.jpg"));
+        full.AppendLine("0 0 0 0");
+    }
+    File.WriteAllText(fullImages, full.ToString(), new UTF8Encoding(false));
+    File.WriteAllText(fullPoints, string.Empty, new UTF8Encoding(false));
+
+    var kept = new StringBuilder();
+    for (int i = 0; i < 156; i++)
+    {
+        int id = i + 1;
+        kept.AppendLine(FormattableString.Invariant($"{id} 1 0 0 0 {-i * 0.1:R} 0 0 1 kept_{id:D4}.jpg"));
+        kept.AppendLine("0 0 0 0");
+    }
+    File.WriteAllText(filteredImages, kept.ToString(), new UTF8Encoding(false));
+
+    var points = new StringBuilder();
+    for (int i = 0; i < 156; i++)
+    {
+        int id = i + 1, next = (i + 1) % 156 + 1;
+        points.AppendLine(FormattableString.Invariant($"{id} 0 0 0 255 255 255 0.1 {id} 0 {next} 0"));
+    }
+    File.WriteAllText(filteredPoints, points.ToString(), new UTF8Encoding(false));
+    var rows = Enumerable.Range(1, 156).Select(i => new Hce600RtkCameraResidualRow(
+        $"kept_{i:D4}.jpg", $"frame_{i:D4}", 1399000 + i, 468000 + i, 10,
+        Math.Sqrt(0.0099 * 0.0099 + 0.0105 * 0.0105), "PASS", false,
+        0.0099, 0.0105)).ToArray();
+    var residuals = new Hce600RtkCameraResidualReport(156, 156, 156, 0, 0, 0, rows);
+    var result = Hce600PooledSparseModelQa.EvaluateFilteredModel(
+        fullImages, fullPoints, filteredImages, filteredPoints, residuals);
+    Require(result.IsValid && result.FilteredCameraCount == 156 &&
+            result.LargestComponentCameras == 156 && result.LargestComponentShare == 1.0 &&
+            result.IsolatedCameras == 0 && result.CoverageRatio < 0.50 &&
+            result.CentimetreConnectedAcceptance &&
+            Math.Abs(result.RmsPlanMeters - 0.0099) < 1e-9 &&
+            Math.Abs(result.RmsHeightMeters - 0.0105) < 1e-9,
+        "A 156-camera fully connected filtered model with 9.9/10.5 mm RMS must pass despite low source-block coverage.");
+}
+
+static void TestHce600ReadyPlyCatalog(string root)
+{
+    string objectRoot = Path.Combine(root, "ready-ply-object-results");
+    string source = Path.Combine(root, "ready-ply-sources");
+    Directory.CreateDirectory(source);
+    string working = Path.Combine(source, "working.ply");
+    string anchor = Path.Combine(source, "anchor.ply");
+    string overview = Path.Combine(source, "overview.ply");
+    string merged = Path.Combine(source, "merged.ply");
+    foreach (string path in new[] { working, anchor, overview, merged })
+        File.WriteAllText(path, "ply\nformat ascii 1.0\nelement vertex 0\nend_header\n" + Path.GetFileName(path),
+            new UTF8Encoding(false));
+    Hce600ReadyPlyCatalog.PublishBlockProducts(objectRoot, 1, working, anchor, overview);
+    Hce600ReadyPlyCatalog.PublishMergedCloud(objectRoot, merged);
+    string directory = Hce600ReadyPlyCatalog.GetDirectory(objectRoot);
+    Require(File.Exists(Path.Combine(directory, "Блок_0001_МСК25_РАБОЧИЙ.ply")) &&
+            File.Exists(Path.Combine(directory, "Блок_0001_ПОСАДКА_НА_ТОЧКИ.ply")) &&
+            File.Exists(Path.Combine(directory, "Блок_0001_ОБЗОРНЫЙ_ЛОКАЛЬНЫЙ.ply")) &&
+            File.Exists(Path.Combine(directory, "Сводное_облако_МСК25.ply")) &&
+            Hce600ReadyPlyCatalog.List(objectRoot).Count == 4,
+        "All four HCE600 PLY product types must be copied into the shared Russian-named object-results folder.");
+    Require(File.ReadAllText(working).EndsWith("working.ply", StringComparison.Ordinal) &&
+            File.ReadAllText(Path.Combine(directory, "Блок_0001_МСК25_РАБОЧИЙ.ply")).EndsWith("working.ply", StringComparison.Ordinal),
+        "Publishing a ready PLY must preserve the original source and copy its contents.");
+}
