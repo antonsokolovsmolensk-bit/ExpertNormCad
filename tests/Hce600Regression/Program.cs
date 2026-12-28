@@ -881,18 +881,28 @@ static void TestHce600PooledRunLocator(string root)
     string newerWithoutManifest = Path.Combine(results, "HCE600_Stitch_Pooled_GLOBAL_20261228_000000_000");
     foreach (string directory in new[] { earlier, latest, newerWithoutManifest })
         Directory.CreateDirectory(directory);
-    foreach (string run in new[] { earlier, latest })
+
+    string frameRoot = Path.Combine(root, "pooled-locator-source-frames");
+    Directory.CreateDirectory(frameRoot);
+    var frames = new List<Hce600PooledBlockPlanner.Frame>();
+    for (int i = 0; i < 12; i++)
     {
-        string manifest = Hce600PooledManifestStore.GetPath(run);
-        Directory.CreateDirectory(Path.GetDirectoryName(manifest)!);
-        File.WriteAllText(manifest, "{ }", new UTF8Encoding(false));
+        string path = Path.Combine(frameRoot, "frame_" + i.ToString("D3", CultureInfo.InvariantCulture) + ".jpg");
+        File.WriteAllBytes(path, new byte[] { (byte)i, 7, 9 });
+        frames.Add(new Hce600PooledBlockPlanner.Frame("LocatorTask", "frames/frame_" + i.ToString("D3", CultureInfo.InvariantCulture) + ".jpg",
+            path, "BASE-LOCATOR", "SHIFT-LOCATOR", 4700000 + i * .1, 400000 + i * .1, 100, 5));
     }
+    var plan = Hce600PooledBlockPlanner.Build(frames);
+    Hce600PooledManifestStore.SaveNew(earlier, plan, frames);
+    Hce600PooledManifestStore.SaveNew(latest, plan, frames);
 
     string? found = Hce600PooledRunLocator.FindLatestExistingRun(results);
     string? foundForObject = Hce600PooledRunLocator.FindLatestExistingRunForObject(source);
+    var loaded = found is null ? null : Hce600PooledResumeInspection.Inspect(found);
     Require(string.Equals(found, latest, StringComparison.OrdinalIgnoreCase) &&
-            string.Equals(foundForObject, latest, StringComparison.OrdinalIgnoreCase),
-        "Pooled resume discovery must select the newest timestamped sibling containing pooled-queue-state.v2.json.");
+            string.Equals(foundForObject, latest, StringComparison.OrdinalIgnoreCase) &&
+            loaded?.Queue.Blocks.Count == plan.Blocks.Count,
+        "Pooled resume discovery must select and load the newest timestamped sibling containing a valid pooled-queue-state.v2.json.");
     Require(Directory.Exists(earlier) && Directory.Exists(latest) && Directory.Exists(newerWithoutManifest) &&
             Directory.GetDirectories(results, "HCE600_Stitch_Pooled_GLOBAL_*", SearchOption.TopDirectoryOnly).Length == 3,
         "Pooled run discovery must be read-only: it must neither delete sibling runs nor create a replacement run.");
