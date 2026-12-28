@@ -1254,15 +1254,24 @@ public static partial class Hce600BlockStitchEngine
                     string localOpenMvsOutput = Path.Combine(workspace, "openmvs_local");
                     if (!File.Exists(localDensePlyPath) || new FileInfo(localDensePlyPath).Length < 128)
                     {
-                        Directory.CreateDirectory(localDenseWorkspace);
-                        await Run(colmap, new[]
+                        int existingUndistortedImages = GroundOpenMvsCpuDenseEngine.CountUndistortedImages(localDenseWorkspace);
+                        if (existingUndistortedImages > 0)
                         {
-                            "image_undistorter", "--image_path", imageDir,
-                            "--input_path", selectedModel, "--output_path", localDenseWorkspace,
-                            "--output_type", "COLMAP", "--max_image_size", "2400"
-                        }, workspace, token, "POOLED", blockNumber, "pooled_image_undistorter_local", progress);
-                        if (GroundOpenMvsCpuDenseEngine.CountUndistortedImages(localDenseWorkspace) == 0)
-                            throw new InvalidDataException("COLMAP image_undistorter не создал локальные undistorted images.");
+                            report.Add($"  RESUME OpenMVS: colmap_dense_local сохранён и повторно используется ({existingUndistortedImages} undistorted images); повторный image_undistorter пропущен.");
+                            progress?.Report($"POOLED {blockNumber}: Resume — повторно используются {existingUndistortedImages} подготовленных undistorted images.");
+                        }
+                        else
+                        {
+                            Directory.CreateDirectory(localDenseWorkspace);
+                            await Run(colmap, new[]
+                            {
+                                "image_undistorter", "--image_path", imageDir,
+                                "--input_path", selectedModel, "--output_path", localDenseWorkspace,
+                                "--output_type", "COLMAP", "--max_image_size", "2400"
+                            }, workspace, token, "POOLED", blockNumber, "pooled_image_undistorter_local", progress);
+                            if (GroundOpenMvsCpuDenseEngine.CountUndistortedImages(localDenseWorkspace) == 0)
+                                throw new InvalidDataException("COLMAP image_undistorter не создал локальные undistorted images.");
+                        }
                         var localDense = await Task.Run(() => GroundOpenMvsCpuDenseEngine.BuildFromColmapWorkspace(
                             openMvsBin, localDenseWorkspace, localOpenMvsOutput,
                             GroundOpenMvsCpuDenseEngine.DenseAlgorithm.CpuPatchMatch,
