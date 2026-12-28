@@ -1652,3 +1652,5 @@ Updated watchdog rules:
 - On pooled Resume, a populated `colmap_dense_local/images` is reused without rerunning `image_undistorter`; a valid `openmvs_local/scene.mvs` skips InterfaceCOLMAP; existing `depth*.dmap` and native OpenMVS logs are retained in place before restarting DensifyPointCloud. Never delete or recreate the interrupted `openmvs_local` workspace during this recovery path.
 
 Regression checks verify CPU-active, file-update and IO-write protection; true idle termination; enforcement of the overall timeout; Balanced 6/8-thread selection; and preservation of prepared COLMAP images, `scene.mvs` and partial depth maps.
+
+The recursive OpenMVS fingerprint intentionally excludes the application's own `logs/` subtree (including periodic watchdog samples), while retaining root-level native `DensifyPointCloud-*.log`, `depth*.dmap` and other OpenMVS output files. This prevents the supervisor from keeping its own idle timer alive by writing its sample records.
