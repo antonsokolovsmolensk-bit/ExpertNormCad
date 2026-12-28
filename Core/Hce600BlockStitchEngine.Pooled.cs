@@ -128,8 +128,6 @@ public static partial class Hce600BlockStitchEngine
 
         string source = Path.GetFullPath(sourceRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         string output = Path.GetFullPath(outputRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        string? pooledGlobalRetentionParent = null;
-        string? pooledGlobalProtectedPrevious = null;
         DirectoryInfo? protectedAncestor = null;
         for (DirectoryInfo? current = new DirectoryInfo(output); current is not null; current = current.Parent)
         {
@@ -140,21 +138,39 @@ public static partial class Hce600BlockStitchEngine
                 break;
             }
         }
+
+        // If a caller passes the pooled base folder, continue the newest saved Global run.
+        // Never create a new timestamped run while a valid v2 queue manifest already exists.
         if (!resumeOnly && !explicitReplan && protectedAncestor is not null)
         {
             string parent = protectedAncestor.Parent?.FullName
                 ?? throw new InvalidOperationException("Protected HCE600 output has no safe parent directory.");
-            string isolatedName = protectedAncestor.Name + "_GLOBAL_" +
-                DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture);
-            outputRoot = Path.Combine(parent, isolatedName);
-            output = Path.GetFullPath(outputRoot);
-            if (protectedAncestor.Name.Equals("HCE600_Stitch_Pooled", StringComparison.OrdinalIgnoreCase))
+            string? existingRun = protectedAncestor.Name.Equals("HCE600_Stitch_Pooled", StringComparison.OrdinalIgnoreCase)
+                ? Hce600PooledRunLocator.FindLatestExistingRun(parent)
+                : null;
+            if (!string.IsNullOrWhiteSpace(existingRun))
             {
-                pooledGlobalRetentionParent = parent;
-                pooledGlobalProtectedPrevious = Path.Combine(parent,
-                    "HCE600_Stitch_Pooled_GLOBAL_20261227_070123_044");
+                outputRoot = existingRun;
+                output = Path.GetFullPath(existingRun);
+                resumeOnly = true;
+                progress?.Report("Найден сохранённый pooled Global Graph run; продолжаю без создания нового каталога: " + outputRoot);
             }
-            progress?.Report("Защищённая папка старой очереди не изменяется. Новый Global Graph run будет записан отдельно: " + outputRoot);
+            else
+            {
+                string isolatedName = protectedAncestor.Name + "_GLOBAL_" +
+                    DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture);
+                outputRoot = Path.Combine(parent, isolatedName);
+                output = Path.GetFullPath(outputRoot);
+                progress?.Report("Существующий pooled manifest не найден. Новый Global Graph run будет создан отдельно: " + outputRoot);
+            }
+        }
+
+        // Also recognize a run directory supplied directly by API callers.
+        if (!resumeOnly && !explicitReplan &&
+            File.Exists(Hce600PooledManifestStore.GetPath(outputRoot)))
+        {
+            resumeOnly = true;
+            progress?.Report("Передан существующий pooled run с manifest; включён безопасный Resume: " + outputRoot);
         }
         // Enforce profile detection inside the engine too; direct API callers cannot force UAV settings onto HCE600 inputs.
         captureProfile = Hce600CaptureProfileResolver.Resolve(source, captureProfile);
@@ -192,12 +208,6 @@ public static partial class Hce600BlockStitchEngine
             throw new FileNotFoundException("OpenMVS runtime не найден. Укажите каталог bin в Настройках или Tools/OpenMVS.");
 
         using var lease = await Task.Run(() => GroundColmapProcessSupervisor.BeginOperation(), token);
-        if (pooledGlobalRetentionParent is not null && pooledGlobalProtectedPrevious is not null)
-        {
-            string retention = CleanupOldPooledGlobalRuns(
-                pooledGlobalRetentionParent, outputRoot, pooledGlobalProtectedPrevious);
-            progress?.Report("Global Graph retention: " + retention);
-        }
         using var resourceMonitor = ComputerPerformanceMonitor.Start("HCE600 — pooled block processing",
             snapshot => progress?.Report("[РЕСУРСЫ] " + snapshot));
         Directory.CreateDirectory(outputRoot);
@@ -1638,75 +1648,6 @@ public static partial class Hce600BlockStitchEngine
         progress?.Report($"Pooled processing finished: {completed} completed, {skipped} skipped, {failed} failed/needs-review.");
         return string.Join(Environment.NewLine, report) + Environment.NewLine + "Report: " + reportPath;
     }
-    /// <summary>
-    /// Keeps the newly-created pooled Global Graph run and one previous backup. The explicitly
-    /// protected Block 1 run wins over timestamp ordering. Only sibling directories with the exact
-    /// pooled-global prefix are eligible; source photos, archives and other output folders are excluded.
-    /// </summary>
-    public static string CleanupOldPooledGlobalRuns(
-        string parentDirectory, string activeRunDirectory, string protectedPreviousRunDirectory)
-    {
-        try
-        {
-            string parent = Path.GetFullPath(parentDirectory);
-            string active = Path.GetFullPath(activeRunDirectory);
-            string protectedPrevious = Path.GetFullPath(protectedPreviousRunDirectory);
-            if (!string.Equals(Path.GetDirectoryName(active), parent, StringComparison.OrdinalIgnoreCase) ||
-                !string.Equals(Path.GetDirectoryName(protectedPrevious), parent, StringComparison.OrdinalIgnoreCase) ||
-                !Path.GetFileName(active).StartsWith("HCE600_Stitch_Pooled_GLOBAL_", StringComparison.OrdinalIgnoreCase) ||
-                !Path.GetFileName(protectedPrevious).StartsWith("HCE600_Stitch_Pooled_GLOBAL_", StringComparison.OrdinalIgnoreCase))
-                return "SKIPPED: retention paths are not direct pooled Global Graph siblings.";
-            if (!Directory.Exists(parent))
-                return "SKIPPED: parent directory does not exist.";
-
-            string[] candidates = Directory.GetDirectories(parent, "HCE600_Stitch_Pooled_GLOBAL_*", SearchOption.TopDirectoryOnly)
-                .Select(Path.GetFullPath).ToArray();
-            string previousToKeep = Directory.Exists(protectedPrevious)
-                ? protectedPrevious
-                : candidates.Where(path => !path.Equals(active, StringComparison.OrdinalIgnoreCase))
-                    .OrderByDescending(Directory.GetLastWriteTimeUtc)
-                    .FirstOrDefault() ?? string.Empty;
-
-            int removed = 0;
-            var warnings = new List<string>();
-            foreach (string candidate in candidates)
-            {
-                if (candidate.Equals(active, StringComparison.OrdinalIgnoreCase) ||
-                    (!string.IsNullOrEmpty(previousToKeep) && candidate.Equals(previousToKeep, StringComparison.OrdinalIgnoreCase)))
-                    continue;
-                try
-                {
-                    if ((File.GetAttributes(candidate) & FileAttributes.ReparsePoint) != 0)
-                    {
-                        warnings.Add(Path.GetFileName(candidate) + ": skipped reparse point");
-                        continue;
-                    }
-                    Hce600BlockFileMutation.ExecuteWithAttributeResetRetry(
-                        () => Directory.Delete(candidate, recursive: true), new[] { candidate },
-                        maxAttempts: 3, retryDelayMilliseconds: 200);
-                    removed++;
-                }
-                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
-                {
-                    warnings.Add(Path.GetFileName(candidate) + ": " + ex.Message);
-                }
-            }
-            string kept = Directory.Exists(protectedPrevious)
-                ? Path.GetFileName(protectedPrevious)
-                : string.IsNullOrEmpty(previousToKeep) ? "no previous backup" : Path.GetFileName(previousToKeep);
-            return $"removed={removed}; keep=active run + {kept}; protected Block 1 folder and source data were not touched." +
-                (warnings.Count == 0 ? string.Empty : " warnings=[" + string.Join(" | ", warnings) + "]");
-        }
-        catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException)
-        {
-            return "WARNING: pooled Global Graph retention did not complete; current processing will continue and existing data will be preserved. " + ex.Message;
-        }
-    }
-
-    /// <summary>
-    /// Cleans DB copies only from workspaces whose own canonical georeferenced PLY and QA manifest
-    /// pass the catalog readiness check. Includes prior versioned run workspaces for this BlockKey.
-    /// </summary>
     public static string CleanupCompletedPooledBlockDatabaseCopies(
         string outputRoot, string blockId, string blockKey)
     {
