@@ -1677,3 +1677,10 @@ Windows control build #3726 on `e39b910300289796149d4c0b144cf64173b9b5ab` passed
 - Resume can reuse a valid block `database.db` and `sparse_mapper/0` even when an OpenMVS `scene.mvs` exists from an interrupted densification attempt; matching and mapper are skipped.
 - The 3D PLY viewer display budget is raised to 2,000,000 sampled vertices; point rendering uses antialiasing and a larger point footprint. Toolbar buttons use a dark, high-contrast style.
 - Synthetic regressions cover completed/anchor-candidate eligibility, one-shot retry after `0xC0000409`, sparse fallback gating, and mapper resume. Field runs and source databases are not test inputs.
+
+## Дополнение: pooled UI georeference-only — 28.12.2026
+
+- В pooled inventory кнопка «Геопривязать готовое плотное облако» доступна при выборе строки или отметке ровно одного блока, если найдены исходный PLY, непустая block `database.db` и полный `sparse_mapper/0`. Это работает и при отображаемом статусе `[Готово]`, и при `[Ошибка]`; метка Resume показывает `[ДОПРИВЯЗКА]`.
+- В режиме georeference-only runner требует Resume и ровно один block key, проверяет повторно используемость базы и sparse mapper и завершает операцию ошибкой, если они не готовы. В этом режиме запрещён запуск Matching/Mapper и OpenMVS Densify; при отсутствии сохранённого dense/candidate PLY операция также прекращается без запуска Densify.
+- Если RTK core REJECT достигает порога фильтрации, sparse QA/filtering сохраняется, но ранее рассчитанный dense PLY не пересоздаётся; камера-зоны с REJECT не направляются в WORKING.
+- Кнопка «Продолжить обработку отмеченных» также принимает одну выбранную строку, когда ни один checkbox не отмечен. Для пакетной обработки нескольких блоков по-прежнему используются явные отметки checkbox.

@@ -866,6 +866,10 @@ static void TestHce600PooledResumeInspection(string root)
     File.WriteAllBytes(Path.Combine(workspace, "sparse", "0", "images.bin"), new byte[] { 1, 2, 3 });
     File.WriteAllBytes(Path.Combine(workspace, "sparse", "0", "cameras.bin"), new byte[] { 1, 2, 3 });
     File.WriteAllBytes(Path.Combine(workspace, "sparse", "0", "points3D.bin"), new byte[] { 1, 2, 3 });
+    string mapperForReview = Path.Combine(workspace, "sparse_mapper", "0");
+    Directory.CreateDirectory(mapperForReview);
+    foreach (string file in new[] { "images.bin", "cameras.bin", "points3D.bin" })
+        File.WriteAllBytes(Path.Combine(mapperForReview, file), new byte[] { 1, 2, 3 });
     File.WriteAllText(Path.Combine(workspace, "openmvs", "scene.mvs"), "OpenMVS scene placeholder");
     File.WriteAllBytes(Path.Combine(workspace, "openmvs", "scene_dense.ply"), new byte[256]);
 
@@ -1401,6 +1405,8 @@ static void TestHce600SelectedBlockBatchSkip(string root)
 
 static void TestPlyPointCloudReader(string root)
 {
+    Require(PlyPointCloudReader.DefaultMaximumDisplayPoints >= 2_000_000,
+        "The 3D PLY viewer must retain a display sample budget of at least two million vertices.");
     string asciiPath = Path.Combine(root, "viewer-ascii.ply");
     File.WriteAllText(asciiPath,
         "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n" +

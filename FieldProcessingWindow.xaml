@@ -118,6 +118,9 @@
                                         <TextBlock Text="{Binding DisplayStatus}" Foreground="#93C5FD"
                                                    FontWeight="Bold" VerticalAlignment="Center"
                                                    ToolTip="{Binding ResumeGuardReason}" Margin="0,0,8,0"/>
+                                        <TextBlock Text="{Binding ResumeGuardLabel}" Foreground="#C4B5FD"
+                                                   FontWeight="SemiBold" VerticalAlignment="Center"
+                                                   ToolTip="{Binding ResumeGuardReason}" Margin="0,0,8,0"/>
                                         <StackPanel Orientation="Vertical">
                                             <WrapPanel>
                                                 <TextBlock Text="{Binding Key}" Foreground="#F8FAFC"
@@ -145,7 +148,7 @@
                                     Padding="12,7" BorderThickness="0" Margin="8,0,0,0" ToolTip="Снять отметки со всех pooled-блоков."/>
                             <Button x:Name="BtnGeoreferenceExistingDenseBlock" Content="ГЕОПРИВЯЗАТЬ ГОТОВОЕ ПЛОТНОЕ ОБЛАКО"
                                     Click="BtnGeoreferenceExistingDenseBlock_Click" Background="#7C3AED" Foreground="White"
-                                    FontWeight="Bold" Padding="12,7" BorderThickness="0" Margin="8,0,0,0" IsEnabled="False" ToolTip="Геопривязать готовое плотное облако по локальным E/N/H без повторной фотограмметрической сборки."/>
+                                    FontWeight="Bold" Padding="12,7" BorderThickness="0" Margin="8,0,0,0" IsEnabled="False" ToolTip="Геопривязать сохранённый openmvs_local/scene_dense.ply, ANCHOR_CANDIDATE или OVERVIEW по E/N/H. Для pooled georeference-only требуются существующие database.db и sparse_mapper/0; matching, mapper и Densify не запускаются."/>
                             <Button x:Name="BtnAssembleHce600UnifiedScene" Content="СОБРАТЬ ЕДИНОЕ ОБЛАКО ИЗ ГОТОВЫХ БЛОКОВ"
                                     Click="BtnAssembleHce600UnifiedScene_Click" Background="#92400E" Foreground="White"
                                     FontWeight="Bold" Padding="12,7" BorderThickness="0" Margin="8,0,0,0" IsEnabled="False" ToolTip="Собрать единую сцену из проверенных готовых блоков, не перезапуская готовые блоки."/>
