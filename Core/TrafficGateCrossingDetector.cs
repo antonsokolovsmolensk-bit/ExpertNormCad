@@ -79,7 +79,10 @@ public sealed class TrafficGateCrossingDetector
                 _states[key] = NewState(track, x, y, timestampSeconds, StableSide(signedDistance));
                 return null;
             }
-            previous = continuation.Value;
+            // Move the recovered trajectory to the new tracker key. Keeping stale
+            // aliases lets later TrackId switches claim the same physical passage twice.
+            _states.Remove(continuation.Value.Key);
+            previous = continuation.Value.Value;
         }
 
         int side = StableSide(signedDistance);
@@ -130,17 +133,19 @@ public sealed class TrafficGateCrossingDetector
             previous.PhysicalId);
     }
 
-    private TrackGateState? FindContinuation(string gateId, TrafficTrackedObject track, double timestampSeconds)
+    private KeyValuePair<string, TrackGateState>? FindContinuation(
+        string gateId, TrafficTrackedObject track, double timestampSeconds)
     {
         string prefix = gateId + "|";
         var candidates = _states
             .Where(pair => pair.Key.StartsWith(prefix, StringComparison.Ordinal))
-            .Select(pair => pair.Value)
-            .Where(state => state.ClassId == track.ClassId &&
-                timestampSeconds > state.TimestampSeconds &&
-                timestampSeconds - state.TimestampSeconds <= IdentityContinuationWindowSeconds)
-            .Select(state =>
+            .Select(pair => new { Key = pair.Key, State = pair.Value })
+            .Where(item => item.State.ClassId == track.ClassId &&
+                timestampSeconds > item.State.TimestampSeconds &&
+                timestampSeconds - item.State.TimestampSeconds <= IdentityContinuationWindowSeconds)
+            .Select(item =>
             {
+                var state = item.State;
                 double elapsed = timestampSeconds - state.TimestampSeconds;
                 var predicted = state.Box.Offset(state.VelocityX * elapsed, state.VelocityY * elapsed);
                 double widthRatio = Math.Min(predicted.Width, track.Box.Width) / Math.Max(1.0, Math.Max(predicted.Width, track.Box.Width));
@@ -148,7 +153,7 @@ public sealed class TrafficGateCrossingDetector
                 double distance = Math.Sqrt(
                     Math.Pow(predicted.BottomCenterX - track.Box.BottomCenterX, 2) +
                     Math.Pow(predicted.BottomCenterY - track.Box.BottomCenterY, 2));
-                return new { State = state, Iou = predicted.IntersectionOverUnion(track.Box),
+                return new { item.Key, State = state, Iou = predicted.IntersectionOverUnion(track.Box),
                     WidthRatio = widthRatio, HeightRatio = heightRatio, Distance = distance };
             })
             .Where(x => x.WidthRatio >= 0.65 && x.HeightRatio >= 0.65 &&
@@ -161,7 +166,7 @@ public sealed class TrafficGateCrossingDetector
         if (candidates.Length > 1 &&
             candidates[0].Iou - candidates[1].Iou < MinimumContinuationMargin)
             return null;
-        return candidates[0].State;
+        return new KeyValuePair<string, TrackGateState>(candidates[0].Key, candidates[0].State);
     }
 
     private static TrackGateState NewState(

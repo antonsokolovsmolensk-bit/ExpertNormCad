@@ -2685,3 +2685,9 @@ The final georeferenced WORKING subset is now written per block as `WORKING/bloc
 - TrafficPairedGateReconciler использует PhysicalPassageId вместо TrackId для pending/confirmed ключей, сохраняя обратную совместимость через fallback на TrackId.
 - Таблица Traffic использует тот же ключ при обновлении парной строки и финальной проверке подтверждения; видимый TrackId не заменяется внутренним ID прохода.
 - Добавлены регрессии: MAIN TrackId OLD + CONTROL TrackId NEW при одном PhysicalPassageId подтверждаются; иной PhysicalPassageId не получает чужое подтверждение.
+
+
+## 2026-12-28 — Traffic: перенос состояния при цепочке TrackId switch
+
+- При однозначном FindContinuation прежняя запись gate-local траектории удаляется под старым TrackId и переносится в новый ключ. Это не даёт следующему TrackId повторно наследовать stale alias той же физической машины.
+- Регрессия дополнена проверкой PhysicalPassageId после смены ID и цепочкой A→B→C без повторного события. Основной документ обновлён до версии 38; исправлены устаревшие утверждения про refractory 0,35 с и парную проверку только по TrackId.

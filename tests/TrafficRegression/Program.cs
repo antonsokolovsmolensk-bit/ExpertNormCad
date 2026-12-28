@@ -403,10 +403,12 @@ try
     idSwitchGate.Observe("ID-SWITCH", gate, MakeTrack("A", 0, 1), 0);
     idSwitchGate.Observe("ID-SWITCH", gate, MakeTrack("A", 10, 2), .1);
     var switchedCrossing = idSwitchGate.Observe("ID-SWITCH", gate, MakeTrack("B", 20, 1), .2);
-    Require(switchedCrossing != null && switchedCrossing.TrackId == "B",
-        "A new TrackId with a unique, high-IoU predicted continuation must inherit the crossing trajectory.");
-    Require(idSwitchGate.Observe("ID-SWITCH", gate, MakeTrack("B", 30, 2), .3) is null,
-        "The same physical vehicle was counted again after a TrackId switch.");
+    Require(switchedCrossing != null && switchedCrossing.TrackId == "B" &&
+            switchedCrossing.PhysicalPassageId == "A",
+        "A new TrackId with a unique, high-IoU predicted continuation must inherit the crossing trajectory and its physical passage identity.");
+    Require(idSwitchGate.Observe("ID-SWITCH", gate, MakeTrack("B", 30, 2), .3) is null &&
+            idSwitchGate.Observe("ID-SWITCH", gate, MakeTrack("C", 40, 1), .4) is null,
+        "The same physical vehicle was counted again after one or more TrackId switches.");
 
     // Two genuinely distinct vehicles following closely must both be counted, even inside 0.35 seconds.
     var followingGate = new TrafficGateCrossingDetector(hysteresisPixels: 1, minimumSpeedPixelsPerSecond: 0.1);
