@@ -25,6 +25,7 @@ try
     Hce600GlobalGraphRegression.Run(root);
     TestPhotoFilter(root);
     TestPhotogrammetryWatchdogPolicy();
+    TestGroundOpenMvsDensifyPolicy(root);
     TestSmartFrameFilter(root);
     TestGeoreference(root);
     TestColmapBinaryImageNameReader(root);
@@ -2723,15 +2724,31 @@ static void TestPhotogrammetryWatchdogPolicy()
     Require(!PhotogrammetryWatchdogPolicy.ShouldTerminate(TimeSpan.FromMinutes(14.9),
             TimeSpan.FromMinutes(2.9), true, TimeSpan.FromMinutes(20), total),
         "Watchdog must not terminate before either idle threshold.");
-    Require(!PhotogrammetryWatchdogPolicy.ShouldTerminate(TimeSpan.FromMinutes(14.9),
-            TimeSpan.FromMinutes(20), false, TimeSpan.FromMinutes(20), total),
-        "Sustained CPU activity must protect a process from the no-output watchdog before 15 minutes.");
+
+    bool cpuBusy = PhotogrammetryWatchdogPolicy.IsOpenMvsWorkActive(16.23, false, false);
+    Require(cpuBusy && !PhotogrammetryWatchdogPolicy.ShouldTerminate(TimeSpan.FromMinutes(15),
+            TimeSpan.Zero, false, TimeSpan.FromMinutes(20), total, activeWorkDetected: cpuBusy),
+        "OpenMVS must not be killed after 15 minutes of silent stdout while CPU usage remains above 1%.");
+
+    bool depthMapOrLogChanged = PhotogrammetryWatchdogPolicy.IsOpenMvsWorkActive(0.0, false, true);
+    Require(depthMapOrLogChanged && !PhotogrammetryWatchdogPolicy.ShouldTerminate(TimeSpan.FromMinutes(15),
+            TimeSpan.FromMinutes(1), true, TimeSpan.FromMinutes(20), total, activeWorkDetected: depthMapOrLogChanged),
+        "OpenMVS depth*.dmap or DensifyPointCloud*.log updates must suppress the stdout-idle watchdog.");
+
+    bool ioWriteIncreased = PhotogrammetryWatchdogPolicy.IsOpenMvsWorkActive(0.0, true, false);
+    Require(ioWriteIncreased && !PhotogrammetryWatchdogPolicy.ShouldTerminate(TimeSpan.FromMinutes(15),
+            TimeSpan.FromMinutes(1), true, TimeSpan.FromMinutes(20), total, activeWorkDetected: ioWriteIncreased),
+        "Increasing process-tree io_write_bytes must count as active OpenMVS work.");
+
     Require(PhotogrammetryWatchdogPolicy.ShouldTerminate(TimeSpan.Zero,
             TimeSpan.FromMinutes(3), true, TimeSpan.FromMinutes(20), total),
         "Watchdog must terminate a genuinely idle process after 3 minutes of near-zero CPU.");
     Require(PhotogrammetryWatchdogPolicy.ShouldTerminate(TimeSpan.FromMinutes(15),
             TimeSpan.Zero, false, TimeSpan.FromMinutes(20), total),
-        "Watchdog must terminate after 15 minutes with no output and no database/PLY activity.");
+        "Watchdog must terminate a silent process after 15 minutes when no monitored files, CPU or IO show activity.");
+    Require(!PhotogrammetryWatchdogPolicy.ShouldTerminate(TimeSpan.FromMinutes(15),
+            TimeSpan.Zero, false, TimeSpan.FromMinutes(20), total, activeWorkDetected: true),
+        "OpenMVS activity must not suppress the independent overall stage timeout.");
     Require(!PhotogrammetryWatchdogPolicy.ShouldTerminate(TimeSpan.Zero,
             TimeSpan.Zero, false, TimeSpan.FromHours(1).Add(TimeSpan.FromMinutes(59)), PhotogrammetryWatchdogPolicy.MatchesImporterTimeout),
         "A live matches_importer must be allowed to run for at least two hours.");
@@ -2749,6 +2766,41 @@ static void TestPhotogrammetryWatchdogPolicy()
         "A launcher that already exited successfully must not be reported as a CPU cap failure.");
     Require(PhotogrammetryWatchdogPolicy.ShouldFailBalancedJobObject(rootAssignedToJobObject: false, rootExitedSuccessfully: false),
         "A live root process without Job Object assignment must remain a blocking Balanced-mode failure.");
+}
+
+static void TestGroundOpenMvsDensifyPolicy(string root)
+{
+    Require(GroundOpenMvsCpuDenseEngine.ResolveDensifyThreadCount(12, balancedMode: true) == 6,
+        "Balanced mode on the 12-logical-CPU Ryzen 5 5560U must use six OpenMVS densification workers.");
+    Require(GroundOpenMvsCpuDenseEngine.ResolveDensifyThreadCount(16, balancedMode: true) == 8,
+        "Balanced mode may scale to eight OpenMVS workers on a 16-logical-CPU machine.");
+    Require(GroundOpenMvsCpuDenseEngine.ResolveDensifyThreadCount(12, balancedMode: false) == 2,
+        "Non-balanced mode must retain the conservative two-worker cap.");
+
+    var balancedArgs = GroundOpenMvsCpuDenseEngine.BuildCpuDensifyArguments("scene.mvs", 6);
+    int threadsIndex = balancedArgs.ToList().IndexOf("--max-threads");
+    Require(threadsIndex >= 0 && balancedArgs[threadsIndex + 1] == "6",
+        "Balanced OpenMVS DensifyPointCloud arguments must pass --max-threads 6.");
+
+    string colmapWorkspace = Path.Combine(root, "openmvs-resume-colmap");
+    string images = Path.Combine(colmapWorkspace, "images", "task");
+    Directory.CreateDirectory(images);
+    for (int i = 0; i < 4; i++)
+        File.WriteAllBytes(Path.Combine(images, "frame_" + i.ToString("D2", CultureInfo.InvariantCulture) + ".jpg"), new byte[] { 1, 2, 3 });
+    Require(GroundOpenMvsCpuDenseEngine.CountUndistortedImages(colmapWorkspace) == 4,
+        "Resume must recognize the already prepared nested COLMAP undistorted images.");
+
+    string openMvsWorkspace = Path.Combine(root, "openmvs-resume-workspace");
+    Directory.CreateDirectory(openMvsWorkspace);
+    File.WriteAllBytes(Path.Combine(openMvsWorkspace, "scene.mvs"), new byte[512]);
+    File.WriteAllBytes(Path.Combine(openMvsWorkspace, "depth0001.dmap"), new byte[64]);
+    File.WriteAllBytes(Path.Combine(openMvsWorkspace, "depth0002.dmap"), new byte[64]);
+    File.WriteAllText(Path.Combine(openMvsWorkspace, "DensifyPointCloud-resume.log"), "depth map progress", new UTF8Encoding(false));
+    Require(GroundOpenMvsCpuDenseEngine.CountOpenMvsDepthMaps(openMvsWorkspace) == 2 &&
+            File.Exists(Path.Combine(openMvsWorkspace, "scene.mvs")) &&
+            File.Exists(Path.Combine(openMvsWorkspace, "depth0001.dmap")) &&
+            File.Exists(Path.Combine(openMvsWorkspace, "depth0002.dmap")),
+        "Resume inventory must retain the imported scene and partially computed depth maps for OpenMVS reuse.");
 }
 static void TestPhotoFilter(string root)
 {
