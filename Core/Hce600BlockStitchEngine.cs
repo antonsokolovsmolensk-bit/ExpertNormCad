@@ -2171,26 +2171,6 @@ namespace ExpertNormCAD.Core
             return args;
         }
 
-        public static IReadOnlyList<string> BuildPooledModelAlignerArguments(
-            string inputPath, string outputPath, string referenceImagesPath, string transformPath)
-        {
-            if (string.IsNullOrWhiteSpace(inputPath) || string.IsNullOrWhiteSpace(outputPath) ||
-                string.IsNullOrWhiteSpace(referenceImagesPath) || string.IsNullOrWhiteSpace(transformPath))
-                throw new ArgumentException("Pooled model_aligner paths are required.");
-            return new[]
-            {
-                "model_aligner",
-                "--input_path", inputPath,
-                "--output_path", outputPath,
-                "--ref_images_path", referenceImagesPath,
-                "--ref_is_gps", "0",
-                "--alignment_type", "custom",
-                "--alignment_max_error", "1.0",
-                "--min_common_images", "6",
-                "--transform_path", transformPath
-            };
-        }
-
         public static IReadOnlyList<string> BuildMediaFeatureExtractionArguments(string databasePath,
             string imagePath, string imageListPath, string maskPath, int threads, int maxFeatures)
         {
