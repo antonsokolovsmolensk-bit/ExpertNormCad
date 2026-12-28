@@ -227,8 +227,8 @@ public static class Hce600RansacSim3
 
     private static void TransformImages(string input, string output, Hce600Sim3Fit fit)
     {
-        Quaternion qR=MatrixToQuaternion(fit.Rotation);
-        Quaternion qInv=Quaternion.Conjugate(qR);
+        DQuaternion qR=MatrixToQuaternionDouble(fit.Rotation);
+        DQuaternion qInv=qR.Conjugate();
         var lines=File.ReadAllLines(input);
         using var writer=new StreamWriter(output,false,new UTF8Encoding(false));
         for(int i=0;i<lines.Length;i++)
@@ -240,11 +240,11 @@ public static class Hce600RansacSim3
             double qw=double.Parse(p[1],CultureInfo.InvariantCulture), qx=double.Parse(p[2],CultureInfo.InvariantCulture),
                 qy=double.Parse(p[3],CultureInfo.InvariantCulture), qz=double.Parse(p[4],CultureInfo.InvariantCulture);
             double tx=double.Parse(p[5],CultureInfo.InvariantCulture),ty=double.Parse(p[6],CultureInfo.InvariantCulture),tz=double.Parse(p[7],CultureInfo.InvariantCulture);
-            Quaternion q=Quaternion.Normalize(new Quaternion((float)qx,(float)qy,(float)qz,(float)qw));
-            D3 center=-Rotate(Quaternion.Conjugate(q),new D3(tx,ty,tz));
+            DQuaternion q=new DQuaternion(qx,qy,qz,qw).Normalized();
+            D3 center=-Rotate(q.Conjugate(),new D3(tx,ty,tz));
             D3 moved=Apply(new Fit(fit.Scale,fit.Rotation,new D3(fit.Tx,fit.Ty,fit.Tz)),
                 center);
-            Quaternion qNew=Quaternion.Normalize(q*qInv);
+            DQuaternion qNew=(q*qInv).Normalized();
             D3 tNew=-Rotate(qNew,moved);
             p[1]=qNew.W.ToString("R",CultureInfo.InvariantCulture);p[2]=qNew.X.ToString("R",CultureInfo.InvariantCulture);
             p[3]=qNew.Y.ToString("R",CultureInfo.InvariantCulture);p[4]=qNew.Z.ToString("R",CultureInfo.InvariantCulture);
@@ -269,7 +269,41 @@ public static class Hce600RansacSim3
         }
     }
 
-    private static D3 Rotate(Quaternion q,D3 v)
+    private static D3 Rotate(DQuaternion q,D3 v)
+    {
+        double x=q.X,y=q.Y,z=q.Z,w=q.W;
+        double xx=1-2*(y*y+z*z),xy=2*(x*y-z*w),xz=2*(x*z+y*w);
+        double yx=2*(x*y+z*w),yy=1-2*(x*x+z*z),yz=2*(y*z-x*w);
+        double zx=2*(x*z-y*w),zy=2*(y*z+x*w),zz=1-2*(x*x+y*y);
+        return new D3(xx*v.X+xy*v.Y+xz*v.Z,yx*v.X+yy*v.Y+yz*v.Z,zx*v.X+zy*v.Y+zz*v.Z);
+    }
+    private readonly record struct DQuaternion(double X,double Y,double Z,double W)
+    {
+        public DQuaternion Conjugate()=>new(-X,-Y,-Z,W);
+        public DQuaternion Normalized(){double n=Math.Sqrt(X*X+Y*Y+Z*Z+W*W);return n<1e-15?throw new InvalidDataException("COLMAP quaternion is degenerate."):new DQuaternion(X/n,Y/n,Z/n,W/n);}
+        public static DQuaternion operator *(DQuaternion a,DQuaternion b)=>new(
+            a.W*b.X+a.X*b.W+a.Y*b.Z-a.Z*b.Y,
+            a.W*b.Y-a.X*b.Z+a.Y*b.W+a.Z*b.X,
+            a.W*b.Z+a.X*b.Y-a.Y*b.X+a.Z*b.W,
+            a.W*b.W-a.X*b.X-a.Y*b.Y-a.Z*b.Z);
+    }
+    private static DQuaternion MatrixToQuaternionDouble(double[,] m)
+    {
+        double trace=m[0,0]+m[1,1]+m[2,2],w,x,y,z;
+        if(trace>0){double s=Math.Sqrt(trace+1)*2;w=.25*s;x=(m[2,1]-m[1,2])/s;y=(m[0,2]-m[2,0])/s;z=(m[1,0]-m[0,1])/s;}
+        else if(m[0,0]>m[1,1]&&m[0,0]>m[2,2]){double s=Math.Sqrt(1+m[0,0]-m[1,1]-m[2,2])*2;w=(m[2,1]-m[1,2])/s;x=.25*s;y=(m[0,1]+m[1,0])/s;z=(m[0,2]+m[2,0])/s;}
+        else if(m[1,1]>m[2,2]){double s=Math.Sqrt(1+m[1,1]-m[0,0]-m[2,2])*2;w=(m[0,2]-m[2,0])/s;x=(m[0,1]+m[1,0])/s;y=.25*s;z=(m[1,2]+m[2,1])/s;}
+        else{double s=Math.Sqrt(1+m[2,2]-m[0,0]-m[1,1])*2;w=(m[1,0]-m[0,1])/s;x=(m[0,2]+m[2,0])/s;y=(m[1,2]+m[2,1])/s;z=.25*s;}
+        return new DQuaternion(x,y,z,w).Normalized();
+    }
+    public static void TransformDensePly(string inputPath,string outputPath,Hce600Sim3Fit fit)
+    {
+        var internalFit=new Fit(fit.Scale,fit.Rotation,new D3(fit.Tx,fit.Ty,fit.Tz));
+        Hce600ColmapGeoreference.TransformPlyCoordinates(inputPath,outputPath,
+            point=>{D3 moved=Apply(internalFit,new D3(point.X,point.Y,point.Z));return (moved.X,moved.Y,moved.Z);},
+            normal=>{D3 moved=Rotate(fit.Rotation,new D3(normal.X,normal.Y,normal.Z));double length=Math.Sqrt(moved.LengthSquared);return length>1e-12?(moved.X/length,moved.Y/length,moved.Z/length):(0d,0d,0d);});
+    }
+
     {
         double x=q.X,y=q.Y,z=q.Z,w=q.W;
         double xx=1-2*(y*y+z*z),xy=2*(x*y-z*w),xz=2*(x*z+y*w);
