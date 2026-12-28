@@ -892,6 +892,11 @@ static void TestHce600PooledResumeInspection(string root)
     string completedWorkspace = Path.Combine(completedOutput, "_PROCESS_QUEUE", "POOLED_BLOCKS", blockId);
     Directory.CreateDirectory(Path.Combine(completedWorkspace, "openmvs_local"));
     File.WriteAllBytes(Path.Combine(completedWorkspace, "openmvs_local", "scene_dense.ply"), new byte[256]);
+    File.WriteAllText(Path.Combine(completedWorkspace, "database.db"), "SQLite placeholder");
+    string savedMapper = Path.Combine(completedWorkspace, "sparse_mapper", "0");
+    Directory.CreateDirectory(savedMapper);
+    foreach (string file in new[] { "images.bin", "cameras.bin", "points3D.bin" })
+        File.WriteAllBytes(Path.Combine(savedMapper, file), new byte[] { 1, 2, 3 });
     string candidateDirectory = Path.Combine(completedOutput, "01_РЕЗУЛЬТАТЫ", "POOLED", "ANCHOR_CANDIDATE");
     Directory.CreateDirectory(candidateDirectory);
     string candidatePly = Path.Combine(candidateDirectory, "block_0001_ANCHOR_CANDIDATE.ply");

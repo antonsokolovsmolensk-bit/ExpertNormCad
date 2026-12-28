@@ -68,6 +68,7 @@ public static class Hce600PooledResumeInspection
                 File.Exists(Path.Combine(d, "images.bin")) &&
                 File.Exists(Path.Combine(d, "cameras.bin")) &&
                 File.Exists(Path.Combine(d, "points3D.bin")));
+            bool hasMapperModel = HasSparseModel(Path.Combine(workspace, "sparse_mapper", "0"));
             bool hasAlignedFull = HasSparseModel(alignedFull);
             bool hasFilteredSparse = HasSparseModel(filteredSparse);
             bool hasSparseText = File.Exists(sparseTxt) && new FileInfo(sparseTxt).Length > 0;
@@ -76,13 +77,14 @@ public static class Hce600PooledResumeInspection
                 (File.Exists(localScene) && new FileInfo(localScene).Length > 0);
             bool hasOpenMvsDense = File.Exists(densePly) && new FileInfo(densePly).Length >= 128;
             bool hasLocalDense = File.Exists(localDensePly) && new FileInfo(localDensePly).Length >= 128;
-            bool hasAnchorCandidate = File.Exists(anchorCandidatePly) && new FileInfo(anchorCandidatePly).Length >= 128;
-            bool hasOverviewCandidate = File.Exists(overviewCandidatePly) && new FileInfo(overviewCandidatePly).Length >= 128;
+            bool hasAnchorCandidate = IsMatchingPooledResultPly(anchorCandidatePly, block.Key);
+            bool hasOverviewCandidate = IsMatchingPooledResultPly(overviewCandidatePly, block.Key);
             bool hasDense = hasOpenMvsDense || hasLocalDense || hasAnchorCandidate || hasOverviewCandidate;
+            bool canGeoreferenceExistingDense = !georef.IsReady && hasDense && hasDatabase && hasMapperModel;
             string denseSource = hasOpenMvsDense ? densePly : hasLocalDense ? localDensePly :
                 hasAnchorCandidate ? anchorCandidatePly : hasOverviewCandidate ? overviewCandidatePly : "нет";
 
-            if (hasDatabase || hasSparse || hasAlignedFull || hasFilteredSparse || hasSparseText || hasColmapDense) colmapReady++;
+            if (hasDatabase || hasSparse || hasMapperModel || hasAlignedFull || hasFilteredSparse || hasSparseText || hasColmapDense) colmapReady++;
             if (hasScene) openMvsReady++;
             if (hasDense) denseReady++;
             if (georef.IsReady) georefReady++;
@@ -102,7 +104,8 @@ public static class Hce600PooledResumeInspection
                 : "[Ожидает]";
             // Keep the execution guard disposition separate from the human-readable queue status.
             // NEEDS_REVIEW with an existing dense product must remain eligible for georeference recovery.
-            string resumeLabel = georef.IsReady ? "[ГОТОВ]" : hasDense || needsReview ? "[ДОПРИВЯЗКА]" : "[ПРОДОЛЖИТЬ]";
+            string resumeLabel = georef.IsReady ? "[ГОТОВ]" : canGeoreferenceExistingDense ? "[ДОПРИВЯЗКА]" :
+                needsReview ? "[ТРЕБУЕТ ПРОВЕРКИ]" : "[ПРОДОЛЖИТЬ]";
             string sparseOutput = hasFilteredSparse ? filteredSparse : hasAlignedFull ? alignedFull :
                 hasSparse ? sparse : hasSparseText ? sparseTxt : "нет";
             string outputs = $"database.db={(hasDatabase ? database : "нет")}; sparse={sparseOutput}; " +
@@ -133,7 +136,7 @@ public static class Hce600PooledResumeInspection
                 ContextFrameKeys = string.Join(Environment.NewLine, block.Context),
                 ImagePaths = block.Primary.Concat(block.Context).ToList(),
                 ResumeGuardLabel = resumeLabel,
-                CanGeoreferenceExistingDense = !georef.IsReady && hasDense,
+                CanGeoreferenceExistingDense = canGeoreferenceExistingDense,
                 ResumeGuardReason = status + Environment.NewLine + planner + Environment.NewLine +
                     "Workspace: " + workspace + Environment.NewLine +
                     "Выходы: " + outputs + Environment.NewLine +
@@ -146,6 +149,21 @@ public static class Hce600PooledResumeInspection
 
         return new Result(manifest, queue, colmapReady, openMvsReady, denseReady, georefReady);
     }
+
+    private static bool IsMatchingPooledResultPly(string path, string expectedBlockKey)
+    {
+        if (!File.Exists(path) || new FileInfo(path).Length < 128) return false;
+        string metadataPath = Path.ChangeExtension(path, ".json");
+        if (!File.Exists(metadataPath)) return false;
+        try
+        {
+            using var metadata = System.Text.Json.JsonDocument.Parse(File.ReadAllText(metadataPath));
+            return metadata.RootElement.TryGetProperty("blockKey", out var key) &&
+                string.Equals(key.GetString(), expectedBlockKey, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is IOException || ex is System.Text.Json.JsonException) { return false; }
+    }
+
 
     private static bool HasSparseModel(string path) =>
         Directory.Exists(path) &&

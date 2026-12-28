@@ -114,8 +114,11 @@ public static partial class Hce600BlockStitchEngine
         Action<int>? stageChanged = null,
         Action<int>? stageSkipped = null,
         Action<int, string>? stageFailed = null,
-        Hce600CaptureProfile captureProfile = Hce600CaptureProfile.GroundHce600)
+        Hce600CaptureProfile captureProfile = Hce600CaptureProfile.GroundHce600,
+        bool georeferenceOnly = false)
     {
+        if (georeferenceOnly && (!resumeOnly || selectedBlockKeys is null || selectedBlockKeys.Count != 1))
+            throw new InvalidOperationException("Georeference-only pooled recovery requires Resume mode and exactly one selected block.");
         if (!Directory.Exists(sourceRoot))
             throw new DirectoryNotFoundException("Папка HCE600 не найдена.");
         if (matcherOverlap < 1 || matcherOverlap > 30 || maxFeatures < 500 ||
@@ -745,6 +748,9 @@ public static partial class Hce600BlockStitchEngine
                     .Select(binding => binding.ColmapImageName).ToArray();
                 bool hasReusableBlockDatabase = Directory.Exists(workspace) &&
                     Hce600GlobalGraphPreflight.HasReusablePooledBlockDatabase(database, expectedBlockImageNames);
+                if (georeferenceOnly && !CanResumeFromSavedMapper(
+                    hasReusableBlockDatabase, hasReusableMapperModel, hasDenseArtifact))
+                    throw new InvalidDataException("Georeference-only recovery stopped: a reusable block database.db and sparse_mapper/0 are both required. Matching/mapper will not be rerun.");
                 // Keep a saved block DB when it still contains the complete image/SIFT inventory.
                 // Replacing it with a fresh Global Graph snapshot would discard exhaustive raw
                 // matches already computed by matches_importer before an interrupted/failed block.
@@ -1265,6 +1271,8 @@ public static partial class Hce600BlockStitchEngine
                         }
                         else
                         {
+                            if (georeferenceOnly)
+                                throw new FileNotFoundException("Georeference-only recovery found no openmvs_local/scene_dense.ply or matching ANCHOR_CANDIDATE/OVERVIEW PLY. OpenMVS is not allowed in this mode.");
                             int existingUndistortedImages = GroundOpenMvsCpuDenseEngine.CountUndistortedImages(localDenseWorkspace);
                             if (existingUndistortedImages > 0)
                             {
@@ -1504,6 +1512,14 @@ public static partial class Hce600BlockStitchEngine
                     {
                         report.Add("RTK REJECT cameras below primary-core threshold; no dense rebuild required.");
                     }
+                }
+
+                if (georeferenceOnly && requiresFilteredDenseRebuild)
+                {
+                    // Preserve the already-computed dense PLY. RTK REJECT camera zones
+                    // are handled by per-camera zoning; do not launch another OpenMVS run.
+                    requiresFilteredDenseRebuild = false;
+                    report.Add("  Georeference-only mode: filtered sparse QA is retained, but the existing dense PLY is not rebuilt or overwritten; rejected camera zones remain excluded from WORKING routing.");
                 }
 
                 Directory.CreateDirectory(txt);

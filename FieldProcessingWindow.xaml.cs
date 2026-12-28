@@ -988,6 +988,7 @@ namespace ExpertNormCAD
                         denseResolutionLevel: AppSettingsManager.Current.Hce600DenseResolutionLevel,
                         useSpatialSequenceMatching: AppSettingsManager.Current.Hce600UseSpatialSequenceMatching,
                         selectedPooledBlockKeys: new[] { selected[0].Key },
+                        georeferenceOnly: true,
                         stageChanged: stage => Dispatcher.Invoke(() => _hce600Stages?.SetActiveStage(stage)),
                         stageSkipped: stage => Dispatcher.Invoke(() => _hce600Stages?.SkipStage(stage)),
                         stageFailed: (stage, error) => Dispatcher.Invoke(() => _hce600Stages?.FailActiveStage(stage, error))));
