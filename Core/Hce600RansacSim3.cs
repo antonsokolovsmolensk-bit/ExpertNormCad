@@ -270,6 +270,13 @@ public static class Hce600RansacSim3
     }
 
     private static D3 Rotate(DQuaternion q,D3 v)
+    {
+        double x=q.X,y=q.Y,z=q.Z,w=q.W;
+        double xx=1-2*(y*y+z*z),xy=2*(x*y-z*w),xz=2*(x*z+y*w);
+        double yx=2*(x*y+z*w),yy=1-2*(x*x+z*z),yz=2*(y*z-x*w);
+        double zx=2*(x*z-y*w),zy=2*(y*z+x*w),zz=1-2*(x*x+y*y);
+        return new D3(xx*v.X+xy*v.Y+xz*v.Z,yx*v.X+yy*v.Y+yz*v.Z,zx*v.X+zy*v.Y+zz*v.Z);
+    }
     private readonly record struct DQuaternion(double X,double Y,double Z,double W)
     {
         public DQuaternion Conjugate()=>new(-X,-Y,-Z,W);
