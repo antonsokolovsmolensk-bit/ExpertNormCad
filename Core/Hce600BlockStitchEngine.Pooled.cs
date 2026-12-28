@@ -717,6 +717,8 @@ public static partial class Hce600BlockStitchEngine
                         blockPlan.Key, "Не удалось получить индивидуальную оценку всех камер; сохранено только для обзора.",
                         "LOCAL_ENH_CAMERA_QA_UNAVAILABLE", inspection.InlierCameraControls,
                         inspection.HorizontalRms, inspection.VerticalRms);
+                    Hce600ReadyPlyCatalog.PublishBlockProduct(outputRoot, blockNumber,
+                        Hce600ReadyPlyCatalog.ProductKind.OverviewLocal, overviewProduct);
                     Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key, "OVERVIEW",
                         "OVERVIEW_ONLY: Только для обзорности; инженерный DTM не формировался. Product=" + overviewProduct);
                     completed++;
@@ -925,6 +927,9 @@ public static partial class Hce600BlockStitchEngine
                             repairOverviewProduct = Hce600PooledOverviewLayer.Save(resultsRoot, existingDensePly, blockNumber, blockPlan.Key,
                                 "Georeference-only repair failed; preserved dense cloud is unregistered/local COLMAP geometry.",
                                 "COLMAP_LOCAL_UNREGISTERED", 0, double.NaN, double.NaN);
+                        if (!string.IsNullOrWhiteSpace(repairOverviewProduct))
+                            Hce600ReadyPlyCatalog.PublishBlockProduct(outputRoot, blockNumber,
+                                Hce600ReadyPlyCatalog.ProductKind.OverviewLocal, repairOverviewProduct);
                         Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key,
                             "NEEDS_REVIEW", "OVERVIEW_ONLY: Только для обзорности; georeference-only repair failed. Product=" + repairOverviewProduct + ". " + repairError.Message);
                         failed++;
@@ -941,6 +946,8 @@ public static partial class Hce600BlockStitchEngine
                         string overviewProduct = Hce600PooledOverviewLayer.Save(resultsRoot, existingDenseArtifact, blockNumber, blockPlan.Key,
                             "Existing dense cloud is available, but georeference-only repair prerequisites or a valid QA manifest are missing.",
                             "COLMAP_LOCAL_UNREGISTERED", 0, double.NaN, double.NaN);
+                        Hce600ReadyPlyCatalog.PublishBlockProduct(outputRoot, blockNumber,
+                            Hce600ReadyPlyCatalog.ProductKind.OverviewLocal, overviewProduct);
                         report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: OVERVIEW_ONLY (Только для обзорности) physically preserved; product={overviewProduct}; georeference repair prerequisites unavailable.");
                     }
                     catch (Exception overviewError)
