@@ -2805,3 +2805,12 @@ Commit `e39b910300289796149d4c0b144cf64173b9b5ab` passed the complete Windows co
 - Добавлен интеграционный регрессионный сценарий direct C# Sim3 → camera-zone split → catalog copy, проверяющий наличие `Блок_0001_МСК25_РАБОЧИЙ.ply` и сохранность исходного PLY.
 
 **Ограничения:** код и документы меняются только в `feature/3d-cloud-pooled-recovery-20261223`; `main`, `v1.10.56` и каталоги/БД на `E:\` не затрагиваются. Реальный полевой повторный прогон ещё требуется.
+
+
+## 28.12.2026 — исправление передачи допусков при georeference-only
+
+Диагностика `uploads/20261228_201658_feefa709e6104b1d8edecbc7b73a2ee1` подтвердила, что C# RANSAC Sim3 и Dense Sim3 завершились успешно, а сохранение WORKING/OVERVIEW PLY остановилось из-за `cameraAccuracyOptions == null` в `Hce600PooledBlockProductSaver.SaveCameraZonedProducts`.
+
+Исправлено в рабочей ветке: UI-команда «Геопривязать готовое плотное облако» передаёт `Hce600CameraAccuracyOptions.Default`; обёртка `RunAsync(... pooledMode: true)` теперь принимает и передаёт эту настройку в `RunPooledAsync`; сам `RunPooledAsync` нормализует null на входе через `ResolveCameraAccuracyOptions`, поэтому сохранение защищено и для других API-вызовов. Стандартные значения: план 0,05 м, высота 0,08 м, порог отбраковки 0,10 м.
+
+Добавлена регрессия разрешения null-политики и сохранения готового WORKING PLY через тот же `Hce600PooledBlockProductSaver`, который используется pooled-конвейером. Полная полевая проверка на объекте выполняется отдельно после установки контрольной сборки; существующие базы и файлы не затрагиваются.

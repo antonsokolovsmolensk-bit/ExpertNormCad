@@ -10609,3 +10609,12 @@ The pooled engine preserves all three categories as separate outputs. A failed R
 - The common `00_ГОТОВЫЕ_3D_PLY` catalog and Russian product names remain in place. The ready-PLY list is explicitly refreshed after pooled recovery, selected-block processing and the main HCE600 run complete.
 - Regression coverage added for a direct C# Sim3-style dense-cloud zoning/save path and the exact `Блок_0001_МСК25_РАБОЧИЙ.ply` catalog output. Synthetic regression/CI does not substitute for a new field run on the owner's E: drive.
 - Branch-only change: `feature/3d-cloud-pooled-recovery-20261223`. Do not modify `main`, `v1.10.56`, or existing user data on `E:\`.
+
+
+## 28.12.2026 — исправление передачи допусков при georeference-only
+
+Диагностика `uploads/20261228_201658_feefa709e6104b1d8edecbc7b73a2ee1` подтвердила, что C# RANSAC Sim3 и Dense Sim3 завершились успешно, а сохранение WORKING/OVERVIEW PLY остановилось из-за `cameraAccuracyOptions == null` в `Hce600PooledBlockProductSaver.SaveCameraZonedProducts`.
+
+Исправлено в рабочей ветке: UI-команда «Геопривязать готовое плотное облако» передаёт `Hce600CameraAccuracyOptions.Default`; обёртка `RunAsync(... pooledMode: true)` теперь принимает и передаёт эту настройку в `RunPooledAsync`; сам `RunPooledAsync` нормализует null на входе через `ResolveCameraAccuracyOptions`, поэтому сохранение защищено и для других API-вызовов. Стандартные значения: план 0,05 м, высота 0,08 м, порог отбраковки 0,10 м.
+
+Добавлена регрессия разрешения null-политики и сохранения готового WORKING PLY через тот же `Hce600PooledBlockProductSaver`, который используется pooled-конвейером. Полная полевая проверка на объекте выполняется отдельно после установки контрольной сборки; существующие базы и файлы не затрагиваются.

@@ -4456,13 +4456,21 @@ end_header
         RmsHeightResidual = 0.0105
     };
 
+    // Mirror pooled georeference-only execution with cameraAccuracyOptions: null:
+    // the engine must resolve the geodetic defaults before calling the shared saver.
+    var resolvedAccuracy = Hce600BlockStitchEngine.ResolveCameraAccuracyOptions(null);
+    Require(Math.Abs(resolvedAccuracy.PlanToleranceMeters - 0.05) < 1e-12 &&
+            Math.Abs(resolvedAccuracy.HeightToleranceMeters - 0.08) < 1e-12 &&
+            Math.Abs(resolvedAccuracy.PlanRejectToleranceMeters - 0.10) < 1e-12 &&
+            Math.Abs(resolvedAccuracy.HeightRejectToleranceMeters - 0.10) < 1e-12,
+        "A null camera-accuracy policy in pooled georeference-only execution must resolve to 5 cm / 8 cm / 10 cm geodetic defaults.");
     // Exercise the same SaveCameraZonedProducts helper used by the direct C# Sim3 branch,
-    // with the optional Primary-name and rejected-residual arguments deliberately null.
+    // with null optional Primary-name and rejected-residual arguments.
     var split = Hce600PooledBlockProductSaver.SaveCameraZonedProducts(
         source, 1, "GLOBAL/HCE600-GRAPH-0001", georeference, true,
         null, null, pooledResultsRoot, pooledRunRoot, null,
         CancellationToken.None,
-        new Hce600CameraAccuracyOptions(GuardRadiusMeters: 0, GroundCorridorRadiusMeters: 0),
+        resolvedAccuracy with { GuardRadiusMeters = 0, GroundCorridorRadiusMeters = 0 },
         (_, _) => { }, _ => { });
     string readyPly = Path.Combine(Hce600ReadyPlyCatalog.GetDirectory(objectResultsRoot),
         "Блок_0001_МСК25_РАБОЧИЙ.ply");

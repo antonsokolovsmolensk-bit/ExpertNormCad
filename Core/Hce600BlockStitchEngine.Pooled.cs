@@ -93,6 +93,10 @@ public static partial class Hce600BlockStitchEngine
             threads: Math.Clamp(Environment.ProcessorCount, 1, 8), token: token, progress: progress,
             resumeOnly: false, pooledOptions: pooledOptions, explicitReplan: true, planOnly: true);
 
+    /// <summary>Returns active camera QA tolerances, falling back to geodetic defaults.</summary>
+    public static Hce600CameraAccuracyOptions ResolveCameraAccuracyOptions(
+        Hce600CameraAccuracyOptions? options) => options ?? Hce600CameraAccuracyOptions.Default;
+
     public static async Task<string> RunPooledAsync(
         string sourceRoot,
         string outputRoot,
@@ -117,6 +121,9 @@ public static partial class Hce600BlockStitchEngine
         Hce600CaptureProfile captureProfile = Hce600CaptureProfile.GroundHce600,
         bool georeferenceOnly = false)
     {
+        // Saving camera-zoned PLY products requires a non-null accuracy policy even when
+        // the UI or an API caller omitted it. Keep this guard at the engine boundary.
+        cameraAccuracyOptions = ResolveCameraAccuracyOptions(cameraAccuracyOptions);
         if (georeferenceOnly && (!resumeOnly || selectedBlockKeys is null || selectedBlockKeys.Count != 1))
             throw new InvalidOperationException("Georeference-only pooled recovery requires Resume mode and exactly one selected block.");
         if (!Directory.Exists(sourceRoot))

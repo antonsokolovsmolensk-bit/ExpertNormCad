@@ -1727,3 +1727,12 @@ When the completed local dense cloud openmvs_local/scene_dense.ply is already pr
 - The zonal save continues to produce the WORKING and OVERVIEW PLY products from the already-georeferenced dense PLY. No OpenMVS rerun is introduced by this recovery path.
 - Every saved block product is mirrored into the object-level `00_ГОТОВЫЕ_3D_PLY` catalog under the established Russian filenames; the UI list is refreshed after block/resume processing completes. The catalog copies files and leaves source PLYs in their original workspaces.
 - Regression includes a synthetic direct-Sim3-style PLY → zone split → catalog publication path and asserts the exact `Блок_0001_МСК25_РАБОЧИЙ.ply` filename. A field run is still required to validate the full 156-camera production dataset and confirm the block transitions to WORKING.
+
+
+## 28.12.2026 — исправление передачи допусков при georeference-only
+
+Диагностика `uploads/20261228_201658_feefa709e6104b1d8edecbc7b73a2ee1` подтвердила, что C# RANSAC Sim3 и Dense Sim3 завершились успешно, а сохранение WORKING/OVERVIEW PLY остановилось из-за `cameraAccuracyOptions == null` в `Hce600PooledBlockProductSaver.SaveCameraZonedProducts`.
+
+Исправлено в рабочей ветке: UI-команда «Геопривязать готовое плотное облако» передаёт `Hce600CameraAccuracyOptions.Default`; обёртка `RunAsync(... pooledMode: true)` теперь принимает и передаёт эту настройку в `RunPooledAsync`; сам `RunPooledAsync` нормализует null на входе через `ResolveCameraAccuracyOptions`, поэтому сохранение защищено и для других API-вызовов. Стандартные значения: план 0,05 м, высота 0,08 м, порог отбраковки 0,10 м.
+
+Добавлена регрессия разрешения null-политики и сохранения готового WORKING PLY через тот же `Hce600PooledBlockProductSaver`, который используется pooled-конвейером. Полная полевая проверка на объекте выполняется отдельно после установки контрольной сборки; существующие базы и файлы не затрагиваются.
