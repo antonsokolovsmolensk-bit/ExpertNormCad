@@ -7,10 +7,10 @@ using System.Runtime.InteropServices;
 namespace ExpertNormCAD.Core;
 
 /// <summary>
-/// Estimates frame-to-frame camera motion from stationary background features.
-/// Moving vehicle boxes are masked before feature detection; a robust similarity
-/// transform is fitted with a deterministic RANSAC sample. The returned transform
-/// maps coordinates from the previous frame into the current frame.
+/// Estimates frame-to-frame camera motion from stationary features in the lower
+/// road-plane candidate region. Moving vehicle boxes are masked; a robust 3x3
+/// homography is fitted with RANSAC and checked for inlier coverage and safe projection.
+—
 /// </summary>
 public sealed class TrafficCameraMotionStabilizer : IDisposable
 {

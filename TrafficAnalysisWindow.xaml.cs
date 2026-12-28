@@ -565,7 +565,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         PreviewOverlay.Children.Clear();
         foreach (var definition in _gates.Where(g => g.Gate.HasValue))
         {
-            var gate = definition.Gate!.Value;
+            var gate = definition.CurrentFrameGate ?? definition.Gate!.Value;
             bool selected = ReferenceEquals(definition, _activeGate);
             var a = MapVideoToOverlay(gate.X1, gate.Y1);
             var b = MapVideoToOverlay(gate.X2, gate.Y2);
@@ -781,6 +781,16 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                         cameraMotionWasUntrusted = true;
                     }
 
+                    // Keep the existing preview useful during analysis: refresh at a
+                    // bounded rate and draw the compensated, frame-local road-plane gates.
+                    int previewStride = Math.Max(1, (int)Math.Round(Math.Max(1, _videoFps) / 3.0));
+                    if (frame.FrameIndex % previewStride == 0)
+                        await Dispatcher.InvokeAsync(() =>
+                        {
+                            ShowFrame(bgr);
+                            RedrawGate();
+                        });
+
                     foreach (var item in tracked)
                     {
                         if (!_tracks.TryGetValue(item.TrackId, out var summary))
@@ -906,6 +916,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                 GridTrafficCrossings.Items.Refresh();
             }
             foreach (var gateDefinition in _gates) gateDefinition.CurrentFrameGate = null;
+            RedrawGate();
             double duration = _videoDuration > 0 ? _videoDuration : result.DecodedFrameCount / Math.Max(1, result.FramesPerSecond);
             _videoDuration = duration;
             var intervals = BuildIntervals(duration);

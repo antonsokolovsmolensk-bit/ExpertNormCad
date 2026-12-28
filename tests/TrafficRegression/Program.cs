@@ -747,6 +747,38 @@ try
             "The temporary gate geometry did not follow the accumulated perspective camera motion.");
     }
 
+    // A genuine perspective warp must produce a non-affine 3x3 road-plane transform.
+    using (var perspectiveSource = new Mat(360, 640, MatType.CV_8UC3, Scalar.Black))
+    {
+        for (int i = 0; i < 180; i++)
+        {
+            int x = (i * 73 + 19) % 620;
+            int y = (i * 47 + 23) % 340;
+            Cv2.Rectangle(perspectiveSource, new Rect(x, y, 8 + i % 9, 8 + i % 7),
+                new Scalar((i * 31) % 255, (i * 67) % 255, (i * 97) % 255), -1);
+            Cv2.Circle(perspectiveSource, new OpenCvSharp.Point((x + 31) % 640, (y + 17) % 360),
+                3 + i % 5, new Scalar(255 - (i * 11) % 255, (i * 19) % 255, (i * 43) % 255), 2);
+        }
+        using var knownHomography = new Mat(3, 3, MatType.CV_64FC1);
+        knownHomography.Set(0, 0, 1.0); knownHomography.Set(0, 1, 0.015); knownHomography.Set(0, 2, 8.0);
+        knownHomography.Set(1, 0, -0.01); knownHomography.Set(1, 1, 1.0); knownHomography.Set(1, 2, -5.0);
+        knownHomography.Set(2, 0, 0.00012); knownHomography.Set(2, 1, -0.00008); knownHomography.Set(2, 2, 1.0);
+        using var perspectiveFrame = new Mat();
+        Cv2.WarpPerspective(perspectiveSource, perspectiveFrame, knownHomography, perspectiveSource.Size());
+        using var perspectiveStabilizer = new TrafficCameraMotionStabilizer();
+        perspectiveStabilizer.Update(perspectiveSource);
+        var perspectiveMotion = perspectiveStabilizer.Update(perspectiveFrame);
+        Require(perspectiveMotion.Applied && perspectiveMotion.InlierFeatures >= 16 &&
+                (Math.Abs(perspectiveMotion.Transform.M20) + Math.Abs(perspectiveMotion.Transform.M21)) > 1e-6,
+            "A genuine road-plane perspective warp was not recovered as a non-affine homography.");
+        var expectedPoint = new TrafficProjectiveTransform(
+            1.0, 0.015, 8.0, -0.01, 1.0, -5.0, 0.00012, -0.00008, 1.0).Apply(320, 270);
+        var actualPoint = perspectiveMotion.Transform.Apply(320, 270);
+        Require(Math.Sqrt(Math.Pow(expectedPoint.X - actualPoint.X, 2) +
+                Math.Pow(expectedPoint.Y - actualPoint.Y, 2)) < 4.0,
+            "The recovered projective transform does not map a road-plane point to its expected perspective position.");
+    }
+
     // After untrusted camera motion, rebase visible tracks without fabricating a crossing.
     var rebaseDetector = new TrafficGateCrossingDetector(hysteresisPixels: 1, minimumSpeedPixelsPerSecond: 0.1);
     var rebaseGate = new TrafficGate(50, -100, 50, 100);
