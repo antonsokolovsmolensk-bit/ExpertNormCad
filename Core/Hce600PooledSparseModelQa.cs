@@ -171,6 +171,28 @@ public static class Hce600PooledSparseModelQa
             new UTF8Encoding(false));
     }
 
+    public const double DenseRebuildCoreRejectRatio = 0.10;
+    public const int DenseRebuildMinimumCoreRejects = 2;
+
+    public static int CountRejectedCoreCameras(Hce600RtkCameraResidualReport report,
+        IReadOnlyCollection<string> primaryFrameKeys)
+    {
+        var core = new HashSet<string>(primaryFrameKeys, StringComparer.OrdinalIgnoreCase);
+        return report.Rows.Count(row => row.ExcludeCandidate && core.Contains(row.FrameKey));
+    }
+
+    public static bool ShouldRebuildDenseForRejectedCoreCameras(
+        Hce600RtkCameraResidualReport report, IReadOnlyCollection<string> primaryFrameKeys)
+    {
+        var core = new HashSet<string>(primaryFrameKeys, StringComparer.OrdinalIgnoreCase);
+        int registeredCore = report.Rows.Count(row => core.Contains(row.FrameKey) &&
+            (row.Status == "PASS" || row.Status == "WARN_KEEP" || row.Status == "REJECT"));
+        int rejectedCore = CountRejectedCoreCameras(report, primaryFrameKeys);
+        int threshold = Math.Max(DenseRebuildMinimumCoreRejects,
+            (int)Math.Ceiling(registeredCore * DenseRebuildCoreRejectRatio));
+        return rejectedCore >= threshold;
+    }
+
     public static Hce600SparseModelIntegrity EvaluateFilteredModel(
         string fullImagesTxt,
         string fullPoints3DTxt,
