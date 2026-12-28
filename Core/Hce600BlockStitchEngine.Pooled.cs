@@ -544,15 +544,26 @@ public static partial class Hce600BlockStitchEngine
             IReadOnlyCollection<string> primaryColmapNames,
             IReadOnlyList<Hce600RtkCameraResidualRow>? rejectedResidualRows = null)
         {
-            var primaryNameSet = primaryColmapNames.Select(NormalizeColmapName)
+            // The direct C# Sim3 path may omit optional camera/name collections. Keep the
+            // successful georeference and dense PLY, but normalize nullable inputs before zoning.
+            if (georeference is null)
+                throw new InvalidDataException("C# Sim3 georeference result is null; camera-zoned products cannot be saved.");
+            if (string.IsNullOrWhiteSpace(georeferencedPly) || !File.Exists(georeferencedPly))
+                throw new FileNotFoundException("Геопривязанное плотное облако для зонального сохранения не найдено.", georeferencedPly);
+
+            var safePrimaryColmapNames = primaryColmapNames ?? Array.Empty<string>();
+            var primaryNameSet = safePrimaryColmapNames
+                .Where(name => !string.IsNullOrWhiteSpace(name))
+                .Select(NormalizeColmapName)
                 .SelectMany(x => new[] { x, Path.GetFileName(x) })
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var primaryAccuracy = georeference.CameraAccuracy.Where(camera =>
-                primaryNameSet.Contains(NormalizeColmapName(camera.ImagePath)) ||
-                primaryNameSet.Contains(Path.GetFileName(NormalizeColmapName(camera.ImagePath))))
+            var primaryAccuracy = (georeference.CameraAccuracy ?? Array.Empty<Hce600CameraAccuracy>())
+                .Where(camera => camera is not null &&
+                    (primaryNameSet.Contains(NormalizeColmapName(camera.ImagePath)) ||
+                     primaryNameSet.Contains(Path.GetFileName(NormalizeColmapName(camera.ImagePath)))))
                 .ToArray();
             var rejectedPrimaryAccuracy = (rejectedResidualRows ?? Array.Empty<Hce600RtkCameraResidualRow>())
-                .Where(row => row.Status == "REJECT" && row.CameraX.HasValue && row.CameraY.HasValue &&
+                .Where(row => row is not null && row.Status == "REJECT" && row.CameraX.HasValue && row.CameraY.HasValue &&
                     row.CameraZ.HasValue &&
                     (primaryNameSet.Contains(NormalizeColmapName(row.ImageName)) ||
                      primaryNameSet.Contains(Path.GetFileName(NormalizeColmapName(row.ImageName)))))
