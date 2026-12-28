@@ -8,6 +8,7 @@ public static class Hce600LaptopComputePolicy
     public const int MaxColmapWorkerThreads = 6;
     public const int MaxBalancedColmapWorkerThreads = 8;
     public const int MaxOpenMvsWorkerThreads = 2;
+    public const int MaxBalancedOpenMvsWorkerThreads = 8;
 
     public static string GetProfileName(bool balancedMode)
         => balancedMode ? "Balanced" : "Laptop Safe";
