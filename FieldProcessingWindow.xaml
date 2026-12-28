@@ -262,7 +262,14 @@
                             Click="BtnOpenPlyViewer_Click" Background="#1D4ED8" Foreground="White"
                             Padding="12,7" BorderThickness="0" Margin="8,0,0,0"
                             ToolTip="Открыть готовый PLY в отдельном окне просмотра; исходный файл не изменяется."/>
+                    <Button x:Name="BtnOpenReadyPlyFolder" Content="Открыть папку 00_ГОТОВЫЕ_3D_PLY"
+                            Click="BtnOpenReadyPlyFolder_Click" Background="#334155" Foreground="White"
+                            Padding="12,7" BorderThickness="0" Margin="8,0,0,0"
+                            ToolTip="Открыть единый каталог готовых PLY облаков текущего объекта."/>
                 </WrapPanel>
+                <ListBox x:Name="LstReadyPlyProducts" Height="58" Margin="0,7,0,0"
+                         Background="#080C14" Foreground="#D1D5DB" BorderBrush="#334155"
+                         ToolTip="Все готовые PLY текущего объекта; файлы копируются в единый каталог без изменения исходников."/>
                 <ListBox x:Name="LstSpatialProducts" Height="66" Margin="0,7,0,0"
                          Background="#080C14" Foreground="#D1D5DB" BorderBrush="#334155">
                     <ListBox.ItemTemplate>

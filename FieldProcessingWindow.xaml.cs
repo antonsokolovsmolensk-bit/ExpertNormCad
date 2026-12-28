@@ -195,8 +195,29 @@ namespace ExpertNormCAD
             }
         }
 
+        private string? GetObjectResultsRoot()
+        {
+            if (!string.IsNullOrWhiteSpace(_resumeOutputRoot)) return Path.GetFullPath(_resumeOutputRoot);
+            if (string.IsNullOrWhiteSpace(_selectedRoot) || !Directory.Exists(_selectedRoot)) return null;
+            var source = new DirectoryInfo(Path.GetFullPath(_selectedRoot));
+            if (source.Parent == null) return null;
+            return Path.Combine(source.Parent.FullName, source.Name + "_ExpertNormCAD_Results");
+        }
+
+        private void RefreshReadyPlyProducts()
+        {
+            if (LstReadyPlyProducts == null) return;
+            string? root = GetObjectResultsRoot();
+            var products = string.IsNullOrWhiteSpace(root)
+                ? Array.Empty<string>()
+                : Hce600ReadyPlyCatalog.List(root).Select(path => Path.GetFileName(path) + " — " +
+                    (new FileInfo(path).Length / (1024d * 1024d)).ToString("F1", System.Globalization.CultureInfo.InvariantCulture) + " MB").ToArray();
+            LstReadyPlyProducts.ItemsSource = products;
+        }
+
         private void RefreshSpatialProducts()
         {
+            RefreshReadyPlyProducts();
             if (LstSpatialProducts == null) return;
             var products = _project?.SpatialScene?.GeometryProducts ?? new List<SpatialGeometryProduct>();
             LstSpatialProducts.ItemsSource = products;
@@ -499,6 +520,24 @@ namespace ExpertNormCAD
                 window.Show();
             window.Activate();
             window.Focus();
+        }
+
+        private void BtnOpenReadyPlyFolder_Click(object sender, RoutedEventArgs e)
+        {
+            string? root = GetObjectResultsRoot();
+            if (string.IsNullOrWhiteSpace(root))
+            {
+                MessageBox.Show(this, "Сначала выберите папку объекта HCE600.",
+                    "Готовые 3D PLY", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            string directory = Hce600ReadyPlyCatalog.GetDirectory(root);
+            Directory.CreateDirectory(directory);
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = directory,
+                UseShellExecute = true
+            });
         }
 
         private void BtnOpenPlyViewer_Click(object sender, RoutedEventArgs e)
@@ -1088,6 +1127,8 @@ namespace ExpertNormCAD
                 var result = await Task.Run(() => Hce600UnifiedSceneAssembler.Assemble(
                     inventory.Ready, output, userConfirmedCommonLocalEnhMetresAndHeightReference: true,
                     progress: message => progress.Report(message)));
+                Hce600ReadyPlyCatalog.PublishMergedCloud(_resumeOutputRoot, result.OutputPath);
+                RefreshReadyPlyProducts();
                 TxtResumeStatus.Text = result.Message;
                 TxtInventory.AppendText("HCE600 UNIFIED SCENE RESULT" + Environment.NewLine +
                     $"Output: {result.OutputPath}" + Environment.NewLine +
@@ -1565,6 +1606,7 @@ namespace ExpertNormCAD
                     }
                     UpdateHce600Progress(message);
                     TryAutoAttachHce600Dsm(message);
+                    RefreshReadyPlyProducts();
                     TxtScanStatus.Text = message;
                     TxtInventory.AppendText(message + Environment.NewLine);
                     TxtInventory.ScrollToEnd();
@@ -1682,6 +1724,7 @@ namespace ExpertNormCAD
                     }
                     UpdateHce600Progress(message);
                     TryAutoAttachHce600Dsm(message);
+                    RefreshReadyPlyProducts();
                     TxtScanStatus.Text = message;
                     TxtInventory.AppendText(message + Environment.NewLine);
                     TxtInventory.ScrollToEnd();
@@ -1692,6 +1735,8 @@ namespace ExpertNormCAD
                 // CPU/I/O stages; keep the whole queue off the UI thread so other tabs remain usable.
                 var pooledOptions = pooledMode ? new Hce600PooledBlockPlanner.Options(
                     TargetBlockSize: 475, OverlapFraction: 0.25, HeightLayerMeters: 3.0) : null;
+                _resumeOutputRoot = output;
+                RefreshReadyPlyProducts();
                 string report = await Task.Run(() => Hce600BlockStitchEngine.RunAsync(fullRoot, output,
                     blockSize: 200, overlap: 30, matcherOverlap: 4, maxFeatures: 2500, threads: threads, CancellationToken.None, progress,
                     () => _hce600StopAfterCurrentBlock, resumeOnly: resumePooled,
