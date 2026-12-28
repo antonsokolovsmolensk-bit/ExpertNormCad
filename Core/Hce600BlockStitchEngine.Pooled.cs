@@ -1321,11 +1321,16 @@ public static partial class Hce600BlockStitchEngine
                     int alignerReferenceCount = blockNamespace.WriteModelAlignerReferenceFile(
                         alignerReferences, blockControls, preAlignImageNames);
                     if (alignerReferenceCount < 6)
-                        throw new InvalidDataException($"Для COLMAP model_aligner найдено только {alignerReferenceCount} зарегистрированных кадров с E/N/H; требуется минимум 6.");
+                        throw new InvalidDataException($"Для C# RANSAC Sim3 найдено только {alignerReferenceCount} зарегистрированных кадров с E/N/H; требуется минимум 6.");
                     string alignedModel = Path.Combine(workspace, "sparse_aligned_full");
                     string alignerTransform = pooledSim3TransformPath;
                     string alignmentSignature = Hce600PooledSparseModelQa.ComputeAlignmentInputSignature(
                         selectedModel, alignerReferences);
+                    // Robust C# RANSAC + Umeyama SVD: reject centimetre-inconsistent camera
+                    // centres before transforming either sparse model or the preserved dense PLY.
+                    var sim3Fit = Hce600RansacSim3.FitFromFiles(
+                        Path.Combine(preAlignTxt, "images.txt"), alignerReferences);
+                    Hce600RansacSim3.WriteTransform(alignerTransform, sim3Fit);
                     string alignedMetadata = Path.Combine(alignedModel, "HCE600_SPARSE_ALIGNED_FULL.meta.json");
                     bool reuseAlignedFull = Directory.Exists(alignedModel);
                     if (reuseAlignedFull)
@@ -1339,38 +1344,53 @@ public static partial class Hce600BlockStitchEngine
                         string savedSignature = metadataDocument.RootElement.GetProperty("alignmentInputSignature").GetString() ?? string.Empty;
                         if (!savedSignature.Equals(alignmentSignature, StringComparison.OrdinalIgnoreCase))
                             throw new InvalidDataException("Существующая sparse_aligned_full относится к другому исходному sparse-моделю или набору RTK-привязок; модель сохранена без перезаписи.");
-                        report.Add("  sparse_aligned_full: immutable aligned model reused; input signature matches.");
+                        report.Add("  sparse_aligned_full: immutable C# Sim3 model reused; input signature matches.");
                     }
                     else
                     {
                         string alignedBuild = Path.Combine(workspace, "sparse_aligned_full_BUILD");
+                        string alignedText = Path.Combine(workspace, "sparse_aligned_full_TXT_BUILD");
                         if (Directory.Exists(alignedBuild))
                             Hce600BlockFileMutation.ExecuteWithAttributeResetRetry(
                                 () => Directory.Delete(alignedBuild, recursive: true), alignedBuild);
-                        await Run(colmap, BuildPooledModelAlignerArguments(
-                            selectedModel, alignedBuild, alignerReferences, alignerTransform),
-                            workspace, token, "POOLED", blockNumber, "pooled_model_aligner", progress);
+                        if (Directory.Exists(alignedText))
+                            Hce600BlockFileMutation.ExecuteWithAttributeResetRetry(
+                                () => Directory.Delete(alignedText, recursive: true), alignedText);
+                        Hce600RansacSim3.TransformColmapTextModel(preAlignTxt, alignedText, sim3Fit);
+                        await Run(colmap, new[]
+                        {
+                            "model_converter", "--input_path", alignedText,
+                            "--output_path", alignedBuild, "--output_type", "BIN"
+                        }, workspace, token, "POOLED", blockNumber, "pooled_csharp_sim3_model_converter", progress);
                         if (!File.Exists(Path.Combine(alignedBuild, "images.bin")) ||
                             !File.Exists(Path.Combine(alignedBuild, "cameras.bin")) ||
                             !File.Exists(Path.Combine(alignedBuild, "points3D.bin")))
-                            throw new InvalidDataException("COLMAP model_aligner не создал полную Sim3-привязанную sparse-модель.");
+                            throw new InvalidDataException("C# RANSAC Sim3 + COLMAP model_converter не создали полную sparse-модель.");
                         File.WriteAllText(Path.Combine(alignedBuild, "HCE600_SPARSE_ALIGNED_FULL.meta.json"),
                             System.Text.Json.JsonSerializer.Serialize(new
                             {
-                                schema = "HCE600_SPARSE_ALIGNED_FULL_V1",
+                                schema = "HCE600_SPARSE_ALIGNED_FULL_V2_RANSAC_UMEYAMA",
                                 createdUtc = DateTime.UtcNow,
                                 alignmentInputSignature = alignmentSignature,
                                 sourceModel = selectedModel,
                                 referenceFile = alignerReferences,
                                 transformFile = alignerTransform,
-                                referenceCameraCount = alignerReferenceCount
+                                referenceCameraCount = alignerReferenceCount,
+                                algorithm = "CSharp_RANSAC_Umeyama_SVD",
+                                inlierPlanThresholdMeters = Hce600RansacSim3.InlierPlanThresholdMeters,
+                                inlierHeightThresholdMeters = Hce600RansacSim3.InlierHeightThresholdMeters,
+                                inlierCameraCount = sim3Fit.InlierImageNames.Count,
+                                scale = sim3Fit.Scale,
+                                rmsPlanMeters = sim3Fit.RmsPlanMeters,
+                                rmsHeightMeters = sim3Fit.RmsHeightMeters
                             }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }),
                             new UTF8Encoding(false));
                         Directory.Move(alignedBuild, alignedModel);
-                        report.Add("  sparse_aligned_full: newly aligned immutable full model committed from temporary output.");
+                        report.Add("  sparse_aligned_full: C# RANSAC + Umeyama SVD Sim3 model committed; COLMAP model_aligner was not invoked.");
+                        try { if (Directory.Exists(alignedText)) Directory.Delete(alignedText, true); } catch { }
                     }
                     selectedModel = alignedModel;
-                    report.Add($"  COLMAP model_aligner: local Cartesian E/N/H; RANSAC alignment_max_error=1.0 m; reference camera centers={alignerReferenceCount}; Sim3={alignerTransform}.");
+                    report.Add($"  C# RANSAC + Umeyama SVD Sim3: reference cameras={alignerReferenceCount}; inliers={sim3Fit.InlierImageNames.Count}; RMS plan={sim3Fit.RmsPlanMeters:F4} m; RMS height={sim3Fit.RmsHeightMeters:F4} m; threshold=0.10 m; transform={alignerTransform}.");
                 }
 
                 if (groundRelativeMapper)
@@ -1460,7 +1480,7 @@ public static partial class Hce600BlockStitchEngine
                     Hce600ColmapGeoreference.TransformPlyWithColmapSim3(
                         localDensePlyPath, georeferencedPly, pooledSim3TransformPath);
                     finalDensePlyPath = georeferencedPly;
-                    report.Add("  Dense Sim3: local scene_dense.ply transformed with COLMAP's saved Sim3; no RTK cameras required exclusion.");
+                    report.Add("  Dense Sim3: local scene_dense.ply transformed with C# RANSAC Sim3; no RTK cameras required exclusion.");
                 }
                 else
                 {
