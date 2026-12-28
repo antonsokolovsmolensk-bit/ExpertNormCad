@@ -4444,6 +4444,8 @@ end_header
         "primary_0001.jpg", 1398730.62, 365372.77, 28.08,
         0.0099, 0.0105, true, true, false);
     string objectResultsRoot = Path.Combine(root, "direct-sim3-object-results");
+    string pooledRunRoot = Path.Combine(objectResultsRoot, "HCE600_Stitch_Pooled_GLOBAL_test");
+    string pooledResultsRoot = Path.Combine(pooledRunRoot, "01_РЕЗУЛЬТАТЫ", "POOLED");
     var georeference = new Hce600GeoreferenceResult
     {
         Success = true,
@@ -4458,7 +4460,7 @@ end_header
     // with the optional Primary-name and rejected-residual arguments deliberately null.
     var split = Hce600PooledBlockProductSaver.SaveCameraZonedProducts(
         source, 1, "GLOBAL/HCE600-GRAPH-0001", georeference, true,
-        null, null, objectResultsRoot, objectResultsRoot, null,
+        null, null, pooledResultsRoot, pooledRunRoot, null,
         CancellationToken.None,
         new Hce600CameraAccuracyOptions(GuardRadiusMeters: 0, GroundCorridorRadiusMeters: 0),
         (_, _) => { }, _ => { });
@@ -4486,6 +4488,13 @@ static void TestHce600ReadyPlyCatalog(string root)
     Hce600ReadyPlyCatalog.PublishBlockProducts(objectRoot, 1, working, anchor, overview);
     Hce600ReadyPlyCatalog.PublishMergedCloud(objectRoot, merged);
     string directory = Hce600ReadyPlyCatalog.GetDirectory(objectRoot);
+    string pooledRunRoot = Path.Combine(objectRoot, "HCE600_Stitch_Pooled_GLOBAL_regression");
+    Require(string.Equals(Hce600ReadyPlyCatalog.ResolveObjectResultsRoot(pooledRunRoot),
+                objectRoot, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(Hce600ReadyPlyCatalog.TryFindObjectResultsRoot(
+                Path.Combine(pooledRunRoot, "01_РЕЗУЛЬТАТЫ", "POOLED", "merged.ply")),
+                objectRoot, StringComparison.OrdinalIgnoreCase),
+        "Pooled run and nested 01_РЕЗУЛЬТАТЫ/POOLED paths must resolve to the object-level ready PLY catalog.");
     Require(File.Exists(Path.Combine(directory, "Блок_0001_МСК25_РАБОЧИЙ.ply")) &&
             File.Exists(Path.Combine(directory, "Блок_0001_ПОСАДКА_НА_ТОЧКИ.ply")) &&
             File.Exists(Path.Combine(directory, "Блок_0001_ОБЗОРНЫЙ_ЛОКАЛЬНЫЙ.ply")) &&
