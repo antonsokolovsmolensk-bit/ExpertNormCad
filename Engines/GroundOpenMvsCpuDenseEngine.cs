@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading;
+using ExpertNormCAD.Core;
 
 namespace ExpertNormCAD.Engines
 {
@@ -191,8 +192,8 @@ namespace ExpertNormCAD.Engines
             if (logicalProcessors < 1)
                 throw new ArgumentOutOfRangeException(nameof(logicalProcessors));
             return balancedMode
-                ? Math.Clamp(logicalProcessors / 2, 1, 8)
-                : Math.Max(1, Math.Min(2, logicalProcessors / 4));
+                ? Math.Clamp(logicalProcessors / 2, 1, Hce600LaptopComputePolicy.MaxBalancedOpenMvsWorkerThreads)
+                : Math.Max(1, Math.Min(Hce600LaptopComputePolicy.MaxOpenMvsWorkerThreads, logicalProcessors / 4));
         }
 
         public static int CountOpenMvsDepthMaps(string openMvsWorkspace)
