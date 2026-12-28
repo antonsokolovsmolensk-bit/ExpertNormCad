@@ -991,7 +991,7 @@ namespace ExpertNormCAD
             if (selected.Length != 1) return;
             if (_resumeIsPooled && !selected[0].CanGeoreferenceExistingDense) return;
             string prompt = _resumeIsPooled
-                ? $"Для pooled-блока {selected[0].Key} будет выполнена геопривязка сохранённого PLY-кандидата (openmvs_local\\scene_dense.ply, ANCHOR_CANDIDATE или OVERVIEW). Будут повторно использованы существующие database.db и sparse_mapper/0; Matching/Mapper и OpenMVS Densify не запускаются, если их готовые артефакты доступны. Исходные PLY и базы не перезаписываются. Продолжить?"
+                ? $"Для pooled-блока {selected[0].Key} будет выполнена геопривязка сохранённого исходного PLY по приоритету: openmvs\\scene_dense.ply, openmvs_local\\scene_dense.ply, ANCHOR_CANDIDATE/00_ГОТОВЫЕ_3D_PLY и sparse_fallback_ply_*.ply. Будут повторно использованы существующие database.db и sparse_mapper/0; Matching/Mapper и OpenMVS Densify не запускаются. Исходные PLY и базы не перезаписываются. Продолжить?"
                 : $"Для блока {selected[0].Key} будет выполнена только геопривязка уже существующего openmvs\\scene_dense.ply. " +
                   "COLMAP Matching/Mapper и OpenMVS повторно запускаться не будут. Исходный dense PLY и SQLite-базы останутся без изменений; " +
                   "новый scene_dense_georef.ply и QA manifest будут записаны отдельно. Продолжить?";

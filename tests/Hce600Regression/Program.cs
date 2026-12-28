@@ -84,6 +84,7 @@ try
     TestHce600PooledFrameNamespace(root);
     TestHce600PooledGeoreferenceEndToEnd(root);
     TestHce600RansacSim3(root);
+    TestHce600PooledInputPlyResolverAndSim3(root);
     TestHce600ColmapBinarySim3(root);
     TestHce600ColmapBinaryFilter(root);
     TestHce600PooledZoneSplitter(root);
@@ -859,6 +860,7 @@ static void TestHce600PooledResumeInspection(string root)
             path, "BASE-INSPECT", "SHIFT-INSPECT", 4700000 + i * .1, 400000 + i * .1, 100, 5));
     }
     var plan = Hce600PooledBlockPlanner.Build(frames);
+    string validPlyFixture = "ply\nformat ascii 1.0\ncomment regression fixture with valid PLY header and sufficient bytes\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n1 0 0\n0 1 1\n";
     Hce600PooledManifestStore.SaveNew(output, plan, frames);
     string key = plan.Blocks.Single().Key;
     Hce600PooledManifestStore.UpdateBlockState(output, key, "NEEDS_REVIEW",
@@ -876,7 +878,7 @@ static void TestHce600PooledResumeInspection(string root)
     foreach (string file in new[] { "images.bin", "cameras.bin", "points3D.bin" })
         File.WriteAllBytes(Path.Combine(mapperForReview, file), new byte[] { 1, 2, 3 });
     File.WriteAllText(Path.Combine(workspace, "openmvs", "scene.mvs"), "OpenMVS scene placeholder");
-    File.WriteAllBytes(Path.Combine(workspace, "openmvs", "scene_dense.ply"), new byte[256]);
+    File.WriteAllText(Path.Combine(workspace, "openmvs", "scene_dense.ply"), validPlyFixture, new UTF8Encoding(false));
 
     string manifestPath = Hce600PooledManifestStore.GetPath(output);
     string before = File.ReadAllText(manifestPath);
@@ -900,7 +902,7 @@ static void TestHce600PooledResumeInspection(string root)
         "Synthetic regression: block completed with ANCHOR_CANDIDATE.");
     string completedWorkspace = Path.Combine(completedOutput, "_PROCESS_QUEUE", "POOLED_BLOCKS", blockId);
     Directory.CreateDirectory(Path.Combine(completedWorkspace, "openmvs_local"));
-    File.WriteAllBytes(Path.Combine(completedWorkspace, "openmvs_local", "scene_dense.ply"), new byte[256]);
+    File.WriteAllText(Path.Combine(completedWorkspace, "openmvs_local", "scene_dense.ply"), validPlyFixture, new UTF8Encoding(false));
     File.WriteAllText(Path.Combine(completedWorkspace, "database.db"), "SQLite placeholder");
     string savedMapper = Path.Combine(completedWorkspace, "sparse_mapper", "0");
     Directory.CreateDirectory(savedMapper);
@@ -909,7 +911,7 @@ static void TestHce600PooledResumeInspection(string root)
     string candidateDirectory = Path.Combine(completedOutput, "01_РЕЗУЛЬТАТЫ", "POOLED", "ANCHOR_CANDIDATE");
     Directory.CreateDirectory(candidateDirectory);
     string candidatePly = Path.Combine(candidateDirectory, "block_0001_ANCHOR_CANDIDATE.ply");
-    File.WriteAllBytes(candidatePly, new byte[256]);
+    File.WriteAllText(candidatePly, validPlyFixture, new UTF8Encoding(false));
     File.WriteAllText(Path.ChangeExtension(candidatePly, ".json"),
         JsonSerializer.Serialize(new { blockKey = key, pointCloudPath = candidatePly, coordinateStatus = "COLMAP_LOCAL_UNREGISTERED" }));
     var completedInspection = Hce600PooledResumeInspection.Inspect(completedOutput);
@@ -918,6 +920,26 @@ static void TestHce600PooledResumeInspection(string root)
             completedBlock.ResumeGuardLabel == "[ДОПРИВЯЗКА]" &&
             completedBlock.CanGeoreferenceExistingDense,
         "A [Готово]/COMPLETED block with openmvs_local scene_dense.ply and ANCHOR_CANDIDATE must remain selectable for georeference-only recovery.");
+
+    string fallbackOutput = Path.Combine(root, "pooled-sparse-fallback-inspection");
+    Hce600PooledManifestStore.SaveNew(fallbackOutput, plan, frames);
+    Hce600PooledManifestStore.UpdateBlockState(fallbackOutput, key, "NEEDS_REVIEW",
+        "Synthetic regression: only sparse fallback PLY is available.");
+    string fallbackWorkspace = Path.Combine(fallbackOutput, "_PROCESS_QUEUE", "POOLED_BLOCKS", blockId);
+    Directory.CreateDirectory(fallbackWorkspace);
+    File.WriteAllText(Path.Combine(fallbackWorkspace, "database.db"), "SQLite placeholder");
+    string fallbackMapper = Path.Combine(fallbackWorkspace, "sparse_mapper", "0");
+    Directory.CreateDirectory(fallbackMapper);
+    foreach (string file in new[] { "images.bin", "cameras.bin", "points3D.bin" })
+        File.WriteAllBytes(Path.Combine(fallbackMapper, file), new byte[] { 1, 2, 3 });
+    File.WriteAllText(Path.Combine(fallbackWorkspace, "sparse_fallback_ply_20261228_000000_000.ply"),
+        validPlyFixture, new UTF8Encoding(false));
+    var fallbackInspection = Hce600PooledResumeInspection.Inspect(fallbackOutput);
+    var fallbackBlock = fallbackInspection.Queue.Blocks.Single();
+    Require(fallbackInspection.DenseReady == 1 && fallbackBlock.CanGeoreferenceExistingDense &&
+            fallbackBlock.ResumeGuardLabel == "[ДОПРИВЯЗКА]" &&
+            fallbackBlock.OutputSummary.Contains("sparse_fallback_ply_", StringComparison.Ordinal),
+        "A block with only sparse_fallback_ply_*.ply plus its saved DB/mapper must be eligible for the georeference button.");
 }
 
 static void TestHce600PooledRunLocator(string root)
@@ -2572,6 +2594,132 @@ static void TestHce600RansacSim3(string root)
     Hce600RansacSim3.WriteResidualReports(Path.Combine(transformed,"images.txt"),refs,csv,json,fit);
     Require(File.Exists(csv)&&File.Exists(json)&&File.ReadAllText(csv).Contains("REJECT"),
         "Sim3 must emit CSV/JSON residual reports and identify the gross camera outlier as REJECT.");
+}
+
+static void TestHce600PooledInputPlyResolverAndSim3(string root)
+{
+    string fitRoot = Path.Combine(root, "pooled-input-ply-sim3-fit");
+    Directory.CreateDirectory(fitRoot);
+    string images = Path.Combine(fitRoot, "images.txt");
+    string references = Path.Combine(fitRoot, "references.txt");
+    var local = new (double X, double Y, double Z)[]
+    {
+        (0,0,0), (12,0,1), (0,14,2), (12,14,3),
+        (5,4,8), (18,7,5), (3,20,6), (17,19,9)
+    };
+    const double scale = 1.35, angle = 0.37, tx = 500000, ty = 6900000, tz = 42;
+    double cs = Math.Cos(angle), sn = Math.Sin(angle);
+    var imageLines = new List<string>();
+    var referenceLines = new List<string>();
+    for (int i = 0; i < local.Length; i++)
+    {
+        var point = local[i];
+        double east = scale * (cs * point.X - sn * point.Y) + tx;
+        double north = scale * (sn * point.X + cs * point.Y) + ty;
+        double height = scale * point.Z + tz;
+        string name = $"frame_{i:D3}.jpg";
+        imageLines.Add($"{i + 1} 1 0 0 0 {(-point.X).ToString("R", CultureInfo.InvariantCulture)} {(-point.Y).ToString("R", CultureInfo.InvariantCulture)} {(-point.Z).ToString("R", CultureInfo.InvariantCulture)} 1 {name}");
+        imageLines.Add("");
+        referenceLines.Add($"{name} {east.ToString("R", CultureInfo.InvariantCulture)} {north.ToString("R", CultureInfo.InvariantCulture)} {height.ToString("R", CultureInfo.InvariantCulture)}");
+    }
+    File.WriteAllLines(images, imageLines);
+    File.WriteAllLines(references, referenceLines);
+    var fit = Hce600RansacSim3.FitFromFiles(images, references);
+    Require(fit.InlierImageNames.Count == local.Length && fit.RmsPlanMeters < 0.01 && fit.RmsHeightMeters < 0.01,
+        "Input-source regression must first calculate a valid C# RANSAC Sim3 from the synthetic camera controls.");
+
+    const string blockKey = "GLOBAL/HCE600-GRAPH-0001";
+    string ply = """
+ply
+format ascii 1.0
+element vertex 3
+property double x
+property double y
+property double z
+property uchar red
+property uchar green
+property uchar blue
+end_header
+0 0 0 255 0 0
+12 0 1 255 0 0
+0 14 2 255 0 0
+""";
+    var primaryCamera = new Hce600CameraAccuracy(
+        "frame_000.jpg", tx, ty, tz, 0.0099, 0.0105, true, true, false);
+    var georeference = new Hce600GeoreferenceResult
+    {
+        Success = true,
+        CameraAccuracy = new[] { primaryCamera },
+        InlierCameraControls = local.Length,
+        MatchedCameraControls = local.Length,
+        RmsResidual = 0.0099,
+        RmsHeightResidual = 0.0105
+    };
+
+    foreach (string sourceKind in new[] { "openmvs_local", "sparse_fallback" })
+    {
+        string objectRoot = Path.Combine(root, "pooled-input-" + sourceKind);
+        string runRoot = Path.Combine(objectRoot, "HCE600_Stitch_Pooled_SIM3_TEST");
+        string workspace = Path.Combine(runRoot, "_PROCESS_QUEUE", "POOLED_BLOCKS", "fixture");
+        Directory.CreateDirectory(workspace);
+        string sourcePath;
+        if (sourceKind == "openmvs_local")
+        {
+            string localDenseDirectory = Path.Combine(workspace, "openmvs_local");
+            Directory.CreateDirectory(localDenseDirectory);
+            sourcePath = Path.Combine(localDenseDirectory, "scene_dense.ply");
+        }
+        else
+        {
+            sourcePath = Path.Combine(workspace, "sparse_fallback_ply_20261228_000000_000.ply");
+        }
+        File.WriteAllText(sourcePath, ply, new UTF8Encoding(false));
+        Require(!File.Exists(Path.Combine(workspace, "openmvs", "scene_dense.ply")),
+            "The local-dense and sparse-fallback fixtures must not contain standard openmvs/scene_dense.ply.");
+
+        string? resolved = Hce600PooledInputPlyResolver.Resolve(workspace, runRoot, 1, blockKey);
+        Require(string.Equals(resolved, sourcePath, StringComparison.OrdinalIgnoreCase),
+            "The pooled input resolver must find openmvs_local/scene_dense.ply and sparse_fallback_ply_*.ply when the standard OpenMVS PLY is absent.");
+
+        string transformed = Path.Combine(workspace, "openmvs", "scene_dense_georef.ply");
+        Directory.CreateDirectory(Path.GetDirectoryName(transformed)!);
+        Hce600RansacSim3.TransformDensePly(resolved!, transformed, fit);
+        var transformedCloud = PlyPointCloudReader.Load(transformed, maximumDisplayPoints: 3);
+        Require(transformedCloud.VertexCount == 3 &&
+                Math.Abs(transformedCloud.DisplayVertices[0].X - tx) < 0.01 &&
+                Math.Abs(transformedCloud.DisplayVertices[0].Y - ty) < 0.01 &&
+                Math.Abs(transformedCloud.DisplayVertices[0].Z - tz) < 0.01,
+            "C# RANSAC Sim3 must transform either fallback source into real MSK-25 coordinates.");
+
+        georeference.GeoreferencedPlyPath = transformed;
+        string resultsRoot = Path.Combine(runRoot, "01_РЕЗУЛЬТАТЫ", "POOLED");
+        var zones = Hce600PooledBlockProductSaver.SaveCameraZonedProducts(
+            transformed, 1, blockKey, georeference, true,
+            new[] { "frame_000.jpg" }, null, resultsRoot, runRoot, null,
+            CancellationToken.None,
+            Hce600CameraAccuracyOptions.Default with { GuardRadiusMeters = 0, GroundCorridorRadiusMeters = 0 },
+            (_, _) => { }, _ => { });
+        string readyPly = Path.Combine(Hce600ReadyPlyCatalog.GetDirectory(objectRoot),
+            "Блок_0001_МСК25_РАБОЧИЙ.ply");
+        Require(zones.WorkingPoints == 3 && File.Exists(readyPly),
+            "Both openmvs_local and sparse fallback Sim3 paths must publish Блок_0001_МСК25_РАБОЧИЙ.ply in 00_ГОТОВЫЕ_3D_PLY.");
+        var readyCloud = PlyPointCloudReader.Load(readyPly, maximumDisplayPoints: 3);
+        Require(Math.Abs(readyCloud.DisplayVertices[0].X - tx) < 0.01 &&
+                Math.Abs(readyCloud.DisplayVertices[0].Y - ty) < 0.01 &&
+                Math.Abs(readyCloud.DisplayVertices[0].Z - tz) < 0.01,
+            "The published WORKING PLY must contain transformed MSK-25 coordinates, not the original local coordinates.");
+    }
+
+    string priorityObject = Path.Combine(root, "pooled-input-priority");
+    string priorityRun = Path.Combine(priorityObject, "HCE600_Stitch_Pooled_PRIORITY_TEST");
+    string priorityWorkspace = Path.Combine(priorityRun, "_PROCESS_QUEUE", "POOLED_BLOCKS", "fixture");
+    Directory.CreateDirectory(Path.Combine(priorityWorkspace, "openmvs"));
+    Directory.CreateDirectory(Path.Combine(priorityWorkspace, "openmvs_local"));
+    File.WriteAllText(Path.Combine(priorityWorkspace, "openmvs", "scene_dense.ply"), ply, new UTF8Encoding(false));
+    File.WriteAllText(Path.Combine(priorityWorkspace, "openmvs_local", "scene_dense.ply"), ply, new UTF8Encoding(false));
+    Require(string.Equals(Hce600PooledInputPlyResolver.Resolve(priorityWorkspace, priorityRun, 1, blockKey),
+            Path.Combine(priorityWorkspace, "openmvs", "scene_dense.ply"), StringComparison.OrdinalIgnoreCase),
+        "The standard openmvs/scene_dense.ply must retain the highest source priority.");
 }
 
 static void TestGroundOpenMvsNestedUndistortedImages(string root)

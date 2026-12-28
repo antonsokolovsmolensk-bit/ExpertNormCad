@@ -626,9 +626,9 @@ public static partial class Hce600BlockStitchEngine
                 georeferencedPly = Hce600GeoreferencedBlockCatalog.GetPointCloudPath(workspace);
             }
 
-            string existingDenseArtifact = Path.Combine(openMvsOutput, "scene_dense.ply");
+            string existingDenseArtifact = Hce600PooledInputPlyResolver.Resolve(workspace, outputRoot, blockNumber, blockPlan.Key) ?? string.Empty;
             if (blockPlan.IsBridge && keys.Length < 80 &&
-                (!File.Exists(existingDenseArtifact) || new FileInfo(existingDenseArtifact).Length < 128))
+                !Hce600PooledInputPlyResolver.IsUsablePly(existingDenseArtifact))
             {
                 Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key,
                     "SKIPPED_SMALL_LEGACY_BRIDGE",
@@ -644,9 +644,11 @@ public static partial class Hce600BlockStitchEngine
             {
                 string cameraQaReport = Path.Combine(workspace, "HCE600_CAMERA_ACCURACY_RECHECK.csv");
                 string cameraQaOutput = Path.Combine(openMvsOutput, "camera_accuracy_only.no-write.ply");
+                string cameraQaSource = Hce600PooledInputPlyResolver.Resolve(
+                    workspace, outputRoot, blockNumber, blockPlan.Key) ?? inspection.PointCloudPath;
                 var cameraQa = blockNamespace.TryGeoreferenceBlock(
                     Path.Combine(txt, "images.txt"), imageDir, blockControls,
-                    Path.Combine(openMvsOutput, "scene_dense.ply"), cameraQaOutput,
+                    cameraQaSource, cameraQaOutput,
                     cameraQaReport, cameraAccuracyOptions, writeGeoreferencedPly: false);
                 if (cameraQa.Success && cameraQa.CameraAccuracy.Count > 0)
                 {
@@ -689,7 +691,7 @@ public static partial class Hce600BlockStitchEngine
             string savedMapperModel = Path.Combine(workspace, "sparse_mapper", "0");
             if (selectedSavedResume)
             {
-                bool hasDenseArtifact = File.Exists(existingDenseArtifact) && new FileInfo(existingDenseArtifact).Length >= 128;
+                bool hasDenseArtifact = Hce600PooledInputPlyResolver.IsUsablePly(existingDenseArtifact);
                 bool hasSparseModel = Directory.Exists(sparse) && Directory.GetDirectories(sparse).Any(d =>
                     File.Exists(Path.Combine(d, "images.bin")) &&
                     File.Exists(Path.Combine(d, "cameras.bin")) &&
@@ -784,9 +786,10 @@ public static partial class Hce600BlockStitchEngine
                 // exist, retry only E/N/H georeferencing. Never rerun OpenMVS or overwrite
                 // the preserved dense artifacts for a failed final alignment.
                 string existingImagesTxt = Path.Combine(txt, "images.txt");
-                string existingDensePly = Path.Combine(openMvsOutput, "scene_dense.ply");
+                string? existingDensePly = Hce600PooledInputPlyResolver.Resolve(
+                    workspace, outputRoot, blockNumber, blockPlan.Key);
                 string existingQaManifest = Hce600GeoreferencedBlockCatalog.GetManifestPath(workspace);
-                if (!georeferenceOnly && File.Exists(existingImagesTxt) && File.Exists(existingDensePly) &&
+                if (!georeferenceOnly && File.Exists(existingImagesTxt) && existingDensePly is not null &&
                     !File.Exists(existingQaManifest))
                 {
                     string repairPly = Path.Combine(openMvsOutput, "scene_dense_georef.repair.tmp.ply");
@@ -873,7 +876,7 @@ public static partial class Hce600BlockStitchEngine
                     {
                         try { if (File.Exists(repairPly)) File.Delete(repairPly); } catch { }
                         string repairOverviewProduct = string.Empty;
-                        if (File.Exists(existingDensePly))
+                        if (existingDensePly is not null && File.Exists(existingDensePly))
                             repairOverviewProduct = Hce600PooledOverviewLayer.Save(resultsRoot, existingDensePly, blockNumber, blockPlan.Key,
                                 "Georeference-only repair failed; preserved dense cloud is unregistered/local COLMAP geometry.",
                                 "COLMAP_LOCAL_UNREGISTERED", 0, double.NaN, double.NaN);
@@ -889,7 +892,7 @@ public static partial class Hce600BlockStitchEngine
                     }
                 }
 
-                if (File.Exists(existingDenseArtifact) && new FileInfo(existingDenseArtifact).Length >= 128)
+                if (Hce600PooledInputPlyResolver.IsUsablePly(existingDenseArtifact))
                 {
                     try
                     {
@@ -917,7 +920,6 @@ public static partial class Hce600BlockStitchEngine
             int registeredImagesForRecovery = 0;
             bool sparseRegistrationAcceptedForRecovery = false;
             double? meanReprojectionForRecovery = null;
-            string? sparseFallbackPlyForRecovery = null;
             try
             {
                 Directory.CreateDirectory(workspace);
@@ -1208,7 +1210,10 @@ public static partial class Hce600BlockStitchEngine
                 if (reprojectionQualityWarning is not null)
                     report.Add("  Sparse reprojection QA warning: " + reprojectionQualityWarning);
                 string imagesTxt;
-                string localDensePlyPath = Path.Combine(workspace, "openmvs_local", "scene_dense.ply");
+                string? preservedSourcePly = Hce600PooledInputPlyResolver.Resolve(
+                    workspace, outputRoot, blockNumber, blockPlan.Key);
+                string localDensePlyPath = preservedSourcePly ??
+                    Path.Combine(workspace, "openmvs_local", "scene_dense.ply");
                 string pooledSim3TransformPath = Path.Combine(workspace, "HCE600_MODEL_ALIGNER_SIM3.txt");
                 bool requiresFilteredDenseRebuild = false;
                 bool usedSparseFallback = false;
@@ -1221,26 +1226,11 @@ public static partial class Hce600BlockStitchEngine
                     StartStage(5);
                     string localDenseWorkspace = Path.Combine(workspace, "colmap_dense_local");
                     string localOpenMvsOutput = Path.Combine(workspace, "openmvs_local");
-                    if (!File.Exists(localDensePlyPath) || new FileInfo(localDensePlyPath).Length < 128)
+                    if (!Hce600PooledInputPlyResolver.IsUsablePly(localDensePlyPath))
                     {
-                        string standardDensePly = Path.Combine(openMvsOutput, "scene_dense.ply");
-                        if (File.Exists(standardDensePly) && new FileInfo(standardDensePly).Length >= 128)
-                            localDensePlyPath = standardDensePly;
-                    }
-                    if (!File.Exists(localDensePlyPath) || new FileInfo(localDensePlyPath).Length < 128)
-                    {
-                        string? preservedCandidate = FindExistingPooledRecoveryPly(resultsRoot, blockNumber, blockPlan.Key);
-                        if (!string.IsNullOrWhiteSpace(preservedCandidate))
-                        {
-                            localDensePlyPath = preservedCandidate;
-                            report.Add("  Recovery: reusing preserved ANCHOR_CANDIDATE/OVERVIEW_ONLY PLY without rerunning COLMAP or OpenMVS: " + preservedCandidate);
-                            progress?.Report("POOLED " + blockNumber + ": found preserved PLY candidate; running only RANSAC Sim3 / RTK QA.");
-                        }
-                        else
-                        {
-                            if (georeferenceOnly)
-                                throw new FileNotFoundException("Georeference-only recovery found no openmvs_local/scene_dense.ply or matching ANCHOR_CANDIDATE/OVERVIEW PLY. OpenMVS is not allowed in this mode.");
-                            int existingUndistortedImages = GroundOpenMvsCpuDenseEngine.CountUndistortedImages(localDenseWorkspace);
+                        if (georeferenceOnly)
+                            throw new FileNotFoundException("Georeference-only recovery found no usable source PLY in openmvs/scene_dense.ply, openmvs_local/scene_dense.ply, pooled anchor/overview products, 00_ГОТОВЫЕ_3D_PLY or sparse_fallback_ply_*.ply. OpenMVS is not allowed in this mode.");
+                        int existingUndistortedImages = GroundOpenMvsCpuDenseEngine.CountUndistortedImages(localDenseWorkspace);
                             if (existingUndistortedImages > 0)
                             {
                                 report.Add("  RESUME OpenMVS: colmap_dense_local is reused (" + existingUndistortedImages + " undistorted images); image_undistorter is skipped.");
@@ -1278,7 +1268,6 @@ public static partial class Hce600BlockStitchEngine
                                     out long fallbackVertices, out _, out string fallbackPlyError) || fallbackVertices < 1)
                                     throw new InvalidDataException("COLMAP sparse PLY fallback is invalid: " + fallbackPlyError);
                                 localDensePlyPath = fallbackPly;
-                                sparseFallbackPlyForRecovery = fallbackPly;
                                 usedSparseFallback = true;
                                 report.Add("  OpenMVS failed; sparse COLMAP model exported to PLY because mean reprojection is below 1 px. C# RANSAC Sim3 will georeference the fallback. PLY=" + fallbackPly + "; vertices=" + fallbackVertices.ToString(CultureInfo.InvariantCulture) + "; OpenMVS=" + localDense.Message);
                                 progress?.Report("POOLED " + blockNumber + ": OpenMVS failed; sparse PLY exported for RANSAC Sim3 georeferencing.");
@@ -1287,9 +1276,13 @@ public static partial class Hce600BlockStitchEngine
                             {
                                 localDensePlyPath = localDense.DensePlyPath;
                             }
-                        }
                     }
-                    report.Add("  Local dense fallback: scene_dense.ply сохранён в block workspace до Sim3/RTK; слой продукта будет назначен только после завершения RTK QA.");
+                    else
+                    {
+                        report.Add("  Recovery: source PLY selected by priority resolver: " + localDensePlyPath);
+                        progress?.Report("POOLED " + blockNumber + ": reusing preserved source PLY; running C# RANSAC Sim3 / camera QA without rerunning OpenMVS.");
+                    }
+                    report.Add("  Local dense fallback: исходный PLY сохранён до Sim3/RTK; слой продукта назначается только после завершения camera QA.");
                     progress?.Report($"POOLED {blockNumber}: локальное scene_dense.ply сохранено до геопривязки.");
                 }
                 if (groundRelativeMapper)
@@ -1616,13 +1609,8 @@ public static partial class Hce600BlockStitchEngine
                 bool overviewOnlySaved = false;
                 string anchorCandidateProductPath = string.Empty;
                 string overviewOnlyProductPath = string.Empty;
-                string preservedDense = Path.Combine(openMvsOutput, "scene_dense.ply");
-                if (!File.Exists(preservedDense))
-                    preservedDense = Path.Combine(workspace, "openmvs_local", "scene_dense.ply");
-                if (!File.Exists(preservedDense) &&
-                    !string.IsNullOrWhiteSpace(sparseFallbackPlyForRecovery) &&
-                    File.Exists(sparseFallbackPlyForRecovery))
-                    preservedDense = sparseFallbackPlyForRecovery;
+                string preservedDense = Hce600PooledInputPlyResolver.Resolve(
+                    workspace, outputRoot, blockNumber, blockPlan.Key) ?? string.Empty;
                 if (File.Exists(preservedDense))
                 {
                     try
@@ -1756,31 +1744,6 @@ public static partial class Hce600BlockStitchEngine
     public static bool ShouldUseSparsePlyFallback(bool densePlyReady, double? meanReprojectionErrorPixels) =>
         !densePlyReady && meanReprojectionErrorPixels is double error &&
         double.IsFinite(error) && error < 1.0;
-
-    private static string? FindExistingPooledRecoveryPly(string resultsRoot, int blockNumber, string blockKey)
-    {
-        string anchor = Path.Combine(resultsRoot, "ANCHOR_CANDIDATE",
-            "block_" + blockNumber.ToString("D4", CultureInfo.InvariantCulture) + "_ANCHOR_CANDIDATE.ply");
-        string overview = Path.Combine(resultsRoot, "OVERVIEW",
-            "block_" + blockNumber.ToString("D4", CultureInfo.InvariantCulture) + "_OVERVIEW_ONLY_ТОЛЬКО_ДЛЯ_ОБЗОРНОСТИ.ply");
-        foreach (string candidate in new[] { anchor, overview })
-        {
-            if (!File.Exists(candidate) || new FileInfo(candidate).Length < 128) continue;
-            string metadataPath = Path.ChangeExtension(candidate, ".json");
-            if (!File.Exists(metadataPath)) continue;
-            try
-            {
-                using var metadata = System.Text.Json.JsonDocument.Parse(File.ReadAllText(metadataPath));
-                if (metadata.RootElement.TryGetProperty("blockKey", out var key) &&
-                    string.Equals(key.GetString(), blockKey, StringComparison.OrdinalIgnoreCase) &&
-                    metadata.RootElement.TryGetProperty("coordinateStatus", out var coordinateStatus) &&
-                    string.Equals(coordinateStatus.GetString(), "COLMAP_LOCAL_UNREGISTERED", StringComparison.OrdinalIgnoreCase))
-                    return candidate;
-            }
-            catch (Exception ex) when (ex is IOException || ex is System.Text.Json.JsonException) { }
-        }
-        return null;
-    }
 
     public static string CleanupCompletedPooledBlockDatabaseCopies(
         string outputRoot, string blockId, string blockKey)

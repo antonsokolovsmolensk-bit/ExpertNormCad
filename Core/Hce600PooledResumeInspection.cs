@@ -53,14 +53,7 @@ public static class Hce600PooledResumeInspection
             string filteredSparse = Path.Combine(workspace, "sparse_openmvs_filtered");
             string denseImages = Path.Combine(workspace, "colmap_dense", "images");
             string scene = Path.Combine(workspace, "openmvs", "scene.mvs");
-            string densePly = Path.Combine(workspace, "openmvs", "scene_dense.ply");
             string localScene = Path.Combine(workspace, "openmvs_local", "scene.mvs");
-            string localDensePly = Path.Combine(workspace, "openmvs_local", "scene_dense.ply");
-            string resultsRoot = Path.Combine(root, "01_РЕЗУЛЬТАТЫ", "POOLED");
-            string anchorCandidatePly = Path.Combine(resultsRoot, "ANCHOR_CANDIDATE",
-                "block_" + blockNumber.ToString("D4", System.Globalization.CultureInfo.InvariantCulture) + "_ANCHOR_CANDIDATE.ply");
-            string overviewCandidatePly = Path.Combine(resultsRoot, "OVERVIEW",
-                "block_" + blockNumber.ToString("D4", System.Globalization.CultureInfo.InvariantCulture) + "_OVERVIEW_ONLY_ТОЛЬКО_ДЛЯ_ОБЗОРНОСТИ.ply");
             var georef = Hce600GeoreferencedBlockCatalog.Inspect(workspace, block.Key);
 
             bool hasDatabase = File.Exists(database) && new FileInfo(database).Length > 0;
@@ -75,14 +68,11 @@ public static class Hce600PooledResumeInspection
             bool hasColmapDense = Directory.Exists(denseImages) && Directory.EnumerateFiles(denseImages).Any();
             bool hasScene = (File.Exists(scene) && new FileInfo(scene).Length > 0) ||
                 (File.Exists(localScene) && new FileInfo(localScene).Length > 0);
-            bool hasOpenMvsDense = File.Exists(densePly) && new FileInfo(densePly).Length >= 128;
-            bool hasLocalDense = File.Exists(localDensePly) && new FileInfo(localDensePly).Length >= 128;
-            bool hasAnchorCandidate = IsMatchingPooledResultPly(anchorCandidatePly, block.Key);
-            bool hasOverviewCandidate = IsMatchingPooledResultPly(overviewCandidatePly, block.Key);
-            bool hasDense = hasOpenMvsDense || hasLocalDense || hasAnchorCandidate || hasOverviewCandidate;
+            string? resolvedDenseSource = Hce600PooledInputPlyResolver.Resolve(
+                workspace, root, blockNumber, block.Key);
+            bool hasDense = resolvedDenseSource is not null;
             bool canGeoreferenceExistingDense = !georef.IsReady && hasDense && hasDatabase && hasMapperModel;
-            string denseSource = hasOpenMvsDense ? densePly : hasLocalDense ? localDensePly :
-                hasAnchorCandidate ? anchorCandidatePly : hasOverviewCandidate ? overviewCandidatePly : "нет";
+            string denseSource = resolvedDenseSource ?? "нет";
 
             if (hasDatabase || hasSparse || hasMapperModel || hasAlignedFull || hasFilteredSparse || hasSparseText || hasColmapDense) colmapReady++;
             if (hasScene) openMvsReady++;
@@ -149,23 +139,6 @@ public static class Hce600PooledResumeInspection
 
         return new Result(manifest, queue, colmapReady, openMvsReady, denseReady, georefReady);
     }
-
-    private static bool IsMatchingPooledResultPly(string path, string expectedBlockKey)
-    {
-        if (!File.Exists(path) || new FileInfo(path).Length < 128) return false;
-        string metadataPath = Path.ChangeExtension(path, ".json");
-        if (!File.Exists(metadataPath)) return false;
-        try
-        {
-            using var metadata = System.Text.Json.JsonDocument.Parse(File.ReadAllText(metadataPath));
-            return metadata.RootElement.TryGetProperty("blockKey", out var key) &&
-                string.Equals(key.GetString(), expectedBlockKey, StringComparison.OrdinalIgnoreCase) &&
-                metadata.RootElement.TryGetProperty("coordinateStatus", out var coordinateStatus) &&
-                string.Equals(coordinateStatus.GetString(), "COLMAP_LOCAL_UNREGISTERED", StringComparison.OrdinalIgnoreCase);
-        }
-        catch (Exception ex) when (ex is IOException || ex is System.Text.Json.JsonException) { return false; }
-    }
-
 
     private static bool HasSparseModel(string path) =>
         Directory.Exists(path) &&
