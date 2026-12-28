@@ -4084,10 +4084,6 @@ static void TestColmapBinaryImageNameReader(string root)
         "COLMAP images.bin fallback must parse registered image names and skip point observations correctly.");
 }
 
-sealed class DisposableRaySet : IDisposable
-{
-    public void Dispose() { }
-}
 
 
 static void TestHce600ColmapBinarySim3(string root)
@@ -4215,3 +4211,9 @@ static string ReadBinaryNullTerminatedUtf8(BinaryReader reader)
         bytes.WriteByte(value);
     }
 }
+
+sealed class DisposableRaySet : IDisposable
+{
+    public void Dispose() { }
+}
+
