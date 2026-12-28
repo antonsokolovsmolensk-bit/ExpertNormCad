@@ -4443,16 +4443,25 @@ end_header
     var primaryCamera = new Hce600CameraAccuracy(
         "primary_0001.jpg", 1398730.62, 365372.77, 28.08,
         0.0099, 0.0105, true, true, false);
-    string working = Path.Combine(root, "direct-sim3-zones", "WORKING", "scene_dense_georef.ply");
-    string overview = Path.Combine(root, "direct-sim3-zones", "OVERVIEW", "scene_dense_overview.ply");
-
-    // Null optional rejected-residual rows are valid on the direct C# Sim3 route.
-    var split = Hce600PooledZoneSplitter.Split(source, working, overview,
-        new[] { primaryCamera }, CancellationToken.None, 0,
-        null, null, 0);
     string objectResultsRoot = Path.Combine(root, "direct-sim3-object-results");
-    Hce600ReadyPlyCatalog.PublishBlockProduct(objectResultsRoot, 1,
-        Hce600ReadyPlyCatalog.ProductKind.WorkingMsk25, split.WorkingPath);
+    var georeference = new Hce600GeoreferenceResult
+    {
+        Success = true,
+        GeoreferencedPlyPath = source,
+        CameraAccuracy = new[] { primaryCamera },
+        InlierCameraControls = 1,
+        RmsResidual = 0.0099,
+        RmsHeightResidual = 0.0105
+    };
+
+    // Exercise the same SaveCameraZonedProducts helper used by the direct C# Sim3 branch,
+    // with the optional Primary-name and rejected-residual arguments deliberately null.
+    var split = Hce600PooledBlockProductSaver.SaveCameraZonedProducts(
+        source, 1, "GLOBAL/HCE600-GRAPH-0001", georeference, true,
+        null, null, objectResultsRoot, objectResultsRoot, null,
+        CancellationToken.None,
+        new Hce600CameraAccuracyOptions(GuardRadiusMeters: 0, GroundCorridorRadiusMeters: 0),
+        (_, _) => { }, _ => { });
     string readyPly = Path.Combine(Hce600ReadyPlyCatalog.GetDirectory(objectResultsRoot),
         "Блок_0001_МСК25_РАБОЧИЙ.ply");
     Require(split.WorkingPoints == 3 && File.Exists(readyPly) &&
