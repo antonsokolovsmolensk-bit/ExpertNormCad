@@ -2627,12 +2627,21 @@ static void TestGroundOpenMvsCpuArguments()
     }
     catch (ArgumentOutOfRangeException) { rejected = true; }
     Require(rejected, "OpenMVS argument builder must reject worker counts above the Balanced-mode ceiling of eight.");
+    var sparsePlyExportArgs = Hce600BlockStitchEngine.BuildSparsePlyExportArguments(
+        @"C:\\work\\sparse_mapper\\0", @"C:\\work\\sparse_fallback.ply");
+    Require(sparsePlyExportArgs.SequenceEqual(new[] { "model_converter", "--input_path",
+            @"C:\\work\\sparse_mapper\\0", "--output_path", @"C:\\work\\sparse_fallback.ply", "--output_type", "PLY" }),
+        "COLMAP sparse fallback must export to an explicit .ply file path, not a directory.");
+    bool invalidPlyOutputRejected = false;
+    try { _ = Hce600BlockStitchEngine.BuildSparsePlyExportArguments(@"C:\\work\\sparse_mapper\\0", @"C:\\work\\fallback_folder"); }
+    catch (ArgumentException) { invalidPlyOutputRejected = true; }
+    Require(invalidPlyOutputRejected, "Sparse fallback export must reject a directory path without a .ply extension.");
     Require(Hce600BlockStitchEngine.CanResumeFromSavedMapper(true, true) &&
             Hce600BlockStitchEngine.CanResumeFromSavedMapper(true, true) &&
             Hce600BlockStitchEngine.ShouldUseSparsePlyFallback(false, 0.676) &&
             !Hce600BlockStitchEngine.ShouldUseSparsePlyFallback(false, 1.0) &&
             !Hce600BlockStitchEngine.ShouldUseSparsePlyFallback(true, 0.5),
-        "Pooled recovery must reuse sparse_mapper/0 despite a saved OpenMVS scene and allow sparse PLY fallback only after a failed dense build with reprojection <1 px.");
+        "Pooled recovery must reuse sparse_mapper/0 despite an existing dense scene and allow sparse PLY fallback only after a failed dense build with reprojection <1 px.");
 }
 
 static void TestHce600SelectedBlockRunnerArguments()
