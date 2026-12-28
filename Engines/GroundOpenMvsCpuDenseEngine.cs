@@ -117,11 +117,23 @@ namespace ExpertNormCAD.Engines
                     ? "OpenMVS CPU 2/2: PatchMatch — расчёт плотных карт глубины и объединение..."
                     : "OpenMVS CPU 2/2: Semi-Global Matching — CPU расчёт и объединение карт глубины...");
 
-                // Keep dense reconstruction deliberately quiet on the owner laptop; the shared
-                // monitor also applies BelowNormal priority and adaptive CPU affinity.
-                int cpuThreads = Math.Max(1, Math.Min(2, Environment.ProcessorCount / 4));
+                // Balanced mode keeps the Windows Job Object hard cap at 60%, while allowing
+                // OpenMVS enough workers to use that budget. On 12 logical CPUs this selects 6;
+                // on 16+ it selects at most 8. Non-balanced mode retains the conservative 1-2 cap.
+                bool balancedMode = AppSettingsManager.Current.Hce600BalancedModeEnabled;
+                int cpuThreads = ResolveDensifyThreadCount(Environment.ProcessorCount, balancedMode);
+                int existingDepthMaps = CountOpenMvsDepthMaps(outputDirectory);
                 SessionBlackBoxLogger.Log("GoPro",
-                    $"OpenMVS CPU: ограничение плотной реконструкции до {cpuThreads} поток(а/ов) из {Environment.ProcessorCount} логических процессоров.");
+                    $"OpenMVS CPU: DensifyPointCloud --max-threads {cpuThreads}; logical CPUs={Environment.ProcessorCount}; Balanced={balancedMode}; existing depth*.dmap={existingDepthMaps}; existing scene.mvs reused={reuseScene}.",
+                    new System.Collections.Generic.Dictionary<string, string> {
+                        ["OpenMVS_Workspace"] = outputDirectory,
+                        ["DepthMaps_Preserved"] = existingDepthMaps.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                        ["MaxThreads"] = cpuThreads.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                        ["BalancedMode"] = balancedMode.ToString()
+                    });
+                if (existingDepthMaps > 0)
+                    onProgress?.Invoke($"OpenMVS Resume: сохранено {existingDepthMaps} готовых/частичных depth*.dmap; повторный запуск не очищает openmvs_local.");
+
                 var densifyArgs = BuildCpuDensifyArguments(scenePath, cpuThreads, algorithm, resolutionLevel);
 
                 var densify = RunStage(
@@ -131,7 +143,7 @@ namespace ExpertNormCAD.Engines
                     Path.Combine(logDirectory, "densify-point-cloud.log"),
                     cancellationToken,
                     diagnosticContext + "; stage=DensifyPointCloud",
-                    activityFilePath: densePlyPath);
+                    activityFilePath: outputDirectory);
 
                 if (!densify.Success)
                     return Fail("DensifyPointCloud не завершил CPU dense reconstruction: " + densify.Message,
@@ -171,6 +183,30 @@ namespace ExpertNormCAD.Engines
         }
 
         /// <summary>
+        /// Balanced mode selects up to half of the logical processors, capped at eight.
+        /// The Job Object independently enforces the 60% aggregate CPU budget.
+        /// </summary>
+        public static int ResolveDensifyThreadCount(int logicalProcessors, bool balancedMode)
+        {
+            if (logicalProcessors < 1)
+                throw new ArgumentOutOfRangeException(nameof(logicalProcessors));
+            return balancedMode
+                ? Math.Clamp(logicalProcessors / 2, 1, 8)
+                : Math.Max(1, Math.Min(2, logicalProcessors / 4));
+        }
+
+        public static int CountOpenMvsDepthMaps(string openMvsWorkspace)
+        {
+            if (string.IsNullOrWhiteSpace(openMvsWorkspace) || !Directory.Exists(openMvsWorkspace))
+                return 0;
+            try
+            {
+                return Directory.EnumerateFiles(openMvsWorkspace, "depth*.dmap", SearchOption.AllDirectories).Count();
+            }
+            catch { return 0; }
+        }
+
+        /// <summary>
         /// Builds arguments for CPU-only OpenMVS runtimes. Never pass --cuda-device:
         /// CPU builds (including the project's v2.4.0 runtime) reject that option.
         /// </summary>
@@ -180,8 +216,8 @@ namespace ExpertNormCAD.Engines
         {
             if (string.IsNullOrWhiteSpace(scenePath))
                 throw new ArgumentException("Scene path must be non-empty.", nameof(scenePath));
-            if (cpuThreads < 1 || cpuThreads > 2)
-                throw new ArgumentOutOfRangeException(nameof(cpuThreads), "HCE600 CPU densification is limited to 1-2 threads.");
+            if (cpuThreads < 1 || cpuThreads > 8)
+                throw new ArgumentOutOfRangeException(nameof(cpuThreads), "HCE600 CPU densification is limited to 1-8 threads; Balanced mode is bounded by the 60% Job Object cap.");
             if (resolutionLevel is < 0 or > 1)
                 throw new ArgumentOutOfRangeException(nameof(resolutionLevel), "HCE600 supports only the verified UI choices Level 0 and Level 1.");
             var args = new List<string>
