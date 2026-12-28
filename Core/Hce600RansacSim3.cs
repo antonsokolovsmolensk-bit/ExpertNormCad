@@ -297,13 +297,6 @@ public static class Hce600RansacSim3
             normal=>{D3 moved=Rotate(fit.Rotation,new D3(normal.X,normal.Y,normal.Z));double length=Math.Sqrt(moved.LengthSquared);return length>1e-12?(moved.X/length,moved.Y/length,moved.Z/length):(0d,0d,0d);});
     }
 
-    {
-        double x=q.X,y=q.Y,z=q.Z,w=q.W;
-        double xx=1-2*(y*y+z*z),xy=2*(x*y-z*w),xz=2*(x*z+y*w);
-        double yx=2*(x*y+z*w),yy=1-2*(x*x+z*z),yz=2*(y*z-x*w);
-        double zx=2*(x*z-y*w),zy=2*(y*z+x*w),zz=1-2*(x*x+y*y);
-        return new D3(xx*v.X+xy*v.Y+xz*v.Z,yx*v.X+yy*v.Y+yz*v.Z,zx*v.X+zy*v.Y+zz*v.Z);
-    }
     private readonly record struct D3(double X,double Y,double Z)
     {
         public double LengthSquared=>X*X+Y*Y+Z*Z;
