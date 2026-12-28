@@ -4365,10 +4365,6 @@ static string ReadBinaryNullTerminatedUtf8(BinaryReader reader)
     }
 }
 
-sealed class DisposableRaySet : IDisposable
-{
-    public void Dispose() { }
-}
 
 
 
@@ -4446,4 +4442,9 @@ static void TestHce600ReadyPlyCatalog(string root)
     Require(File.ReadAllText(working).EndsWith("working.ply", StringComparison.Ordinal) &&
             File.ReadAllText(Path.Combine(directory, "Блок_0001_МСК25_РАБОЧИЙ.ply")).EndsWith("working.ply", StringComparison.Ordinal),
         "Publishing a ready PLY must preserve the original source and copy its contents.");
+}
+
+sealed class DisposableRaySet : IDisposable
+{
+    public void Dispose() { }
 }
