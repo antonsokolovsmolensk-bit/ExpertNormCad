@@ -580,7 +580,7 @@ public static partial class Hce600BlockStitchEngine
                         row.CameraX!.Value, row.CameraY!.Value, row.CameraZ!.Value,
                         row.PlanResidualMeters ?? double.MaxValue,
                         row.HeightResidualMeters ?? double.MaxValue,
-                        true, row.Status == "WARN", true))
+                        true, true, row.Status == "WARN"))
                     .ToArray();
             }
             var rejectedPrimaryAccuracy = zoningResidualRows
