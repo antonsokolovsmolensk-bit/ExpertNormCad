@@ -46,7 +46,8 @@ public static class Hce600ColmapBinarySim3
         using (var reader = new BinaryReader(File.OpenRead(outputCameras)))
         {
             cameraCount = ReadCount(reader, "camera");
-            EnsureEnd(reader, "cameras.bin");
+            if (cameraCount == 0)
+                throw new InvalidDataException("COLMAP cameras.bin contains no camera records.");
         }
 
         return (cameraCount, imageCount, pointCount, observationCount, trackCount);
