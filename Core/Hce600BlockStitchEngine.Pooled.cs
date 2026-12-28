@@ -957,6 +957,7 @@ public static partial class Hce600BlockStitchEngine
             int registeredImagesForRecovery = 0;
             bool sparseRegistrationAcceptedForRecovery = false;
             double? meanReprojectionForRecovery = null;
+            string? sparseFallbackPlyForRecovery = null;
             try
             {
                 Directory.CreateDirectory(workspace);
@@ -1322,6 +1323,7 @@ public static partial class Hce600BlockStitchEngine
                                     out long fallbackVertices, out _, out string fallbackPlyError) || fallbackVertices < 1)
                                     throw new InvalidDataException("COLMAP sparse PLY fallback is invalid: " + fallbackPlyError);
                                 localDensePlyPath = fallbackPly;
+                                sparseFallbackPlyForRecovery = fallbackPly;
                                 usedSparseFallback = true;
                                 report.Add("  OpenMVS failed; sparse COLMAP model exported to PLY because mean reprojection is below 1 px. C# RANSAC Sim3 will georeference the fallback. PLY=" + fallbackPly + "; vertices=" + fallbackVertices.ToString(CultureInfo.InvariantCulture) + "; OpenMVS=" + localDense.Message);
                                 progress?.Report("POOLED " + blockNumber + ": OpenMVS failed; sparse PLY exported for RANSAC Sim3 georeferencing.");
@@ -1656,8 +1658,10 @@ public static partial class Hce600BlockStitchEngine
                 string preservedDense = Path.Combine(openMvsOutput, "scene_dense.ply");
                 if (!File.Exists(preservedDense))
                     preservedDense = Path.Combine(workspace, "openmvs_local", "scene_dense.ply");
-                if (!File.Exists(preservedDense) && usedSparseFallback && File.Exists(localDensePlyPath))
-                    preservedDense = localDensePlyPath;
+                if (!File.Exists(preservedDense) &&
+                    !string.IsNullOrWhiteSpace(sparseFallbackPlyForRecovery) &&
+                    File.Exists(sparseFallbackPlyForRecovery))
+                    preservedDense = sparseFallbackPlyForRecovery;
                 if (File.Exists(preservedDense))
                 {
                     try
