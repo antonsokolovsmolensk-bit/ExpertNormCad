@@ -813,8 +813,10 @@ try
     var pairedResult = pairReconciler.Observe(controlPassage, "INBOUND");
     Require(pairedResult.Confirmed && pairedResult.MatchedGateId == "MAIN" &&
             pairReconciler.IsConfirmed("MAIN", "T-25", "INBOUND") &&
-            pairReconciler.IsConfirmed("CONTROL", "T-25", "INBOUND"),
-        "The paired gate did not confirm the same TrackId and direction within the configured travel window.");
+            pairReconciler.IsConfirmed("CONTROL", "T-25", "INBOUND") &&
+            pairReconciler.IsCountable("MAIN", "T-25", "INBOUND") &&
+            !pairReconciler.IsCountable("CONTROL", "T-25", "INBOUND"),
+        "A paired control gate must confirm the same passage but never create a second countable vehicle event.");
 
     // A tracker ID switch between paired gates must still confirm the same physical passage.
     var switchedPairReconciler = new TrafficPairedGateReconciler(

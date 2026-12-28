@@ -64,6 +64,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
     private readonly System.Windows.Threading.DispatcherTimer _playbackTimer;
     private VideoCapture? _playbackCapture;
     private bool _isUpdatingPlaybackPosition;
+    private bool _suppressGateSelectionPrompt;
 
     public TrafficAnalysisWindow(string objectId, string projectName = "")
     {
@@ -273,6 +274,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
             using var frame = new Mat();
             if (!capture.Read(frame) || frame.Empty()) throw new InvalidDataException("Не удалось прочитать первый кадр видео.");
             ShowFrame(frame);
+            BtnVideoPlay.Content = "▶ Воспроизвести";
             _gate = null;
             _gateFirst = null;
             foreach (var gateDefinition in _gates) gateDefinition.Gate = null;
@@ -311,7 +313,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         if (_playbackTimer.IsEnabled)
         {
             _playbackTimer.Stop();
-            BtnVideoPlay.Content = "▶ Продолжить";
+            BtnVideoPlay.Content = "▶ Воспроизвести";
             return;
         }
         if (string.IsNullOrWhiteSpace(_videoPath))
@@ -439,7 +441,9 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         _gates.Add(definition);
         _activeGate = definition;
         RefreshGateList();
-        LstGates.SelectedItem = definition;
+        _suppressGateSelectionPrompt = true;
+        try { LstGates.SelectedItem = definition; }
+        finally { _suppressGateSelectionPrompt = false; }
         _gate = null;
         _drawGate = true;
         _gateFirst = null;
@@ -455,26 +459,73 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         _gateFirst = null;
         RefreshGateList();
         RedrawGate();
+        if (!_suppressGateSelectionPrompt && _activeGate?.Gate.HasValue == true)
+            PromptForControlGate(_activeGate);
     }
 
     private void RefreshGateList()
     {
         LstGates.Items.Refresh();
-        CmbControlGate.ItemsSource = _gates.Where(g => !ReferenceEquals(g, _activeGate) && g.Gate.HasValue).ToArray();
-        CmbControlGate.SelectedItem = null;
     }
 
-    private void ConfigureGatePair_Click(object sender, RoutedEventArgs e)
+    private void PromptForControlGate(TrafficGateDefinition primary)
     {
-        if (_activeGate?.Gate == null || CmbControlGate.SelectedItem is not TrafficGateDefinition control || !control.Gate.HasValue)
+        var candidates = _gates.Where(g => !ReferenceEquals(g, primary) && g.Gate.HasValue).ToArray();
+        if (candidates.Length == 0)
         {
-            MessageBox.Show(this, "Сначала задайте линии основного и контрольного створов, затем выберите контрольный створ.",
-                "Парный контроль", MessageBoxButton.OK, MessageBoxImage.Information);
+            TxtTrafficStatus.Text = $"Луч «{primary.Name}» выбран. Чтобы назначить проверочный, сначала задайте линию второго луча.";
             return;
         }
-        if (ReferenceEquals(_activeGate, control)) return;
-        _pairedGateSettings = new TrafficGatePairSettings(_activeGate.GateId, control.GateId, 0.20, 60.0);
-        TxtTrafficStatus.Text = $"Парный контроль настроен: «{_activeGate.Name}» ↔ «{control.Name}». В зачёт попадут только совпавшие Track ID и направления; одиночные события будут отмечены как кандидаты на проверку.";
+
+        var dialog = new System.Windows.Window
+        {
+            Title = "Привязать проверочный луч",
+            Owner = this,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Width = 410,
+            Height = 190,
+            ResizeMode = ResizeMode.NoResize,
+            ShowInTaskbar = false,
+            Background = new SolidColorBrush(Color.FromRgb(17, 24, 39)),
+            Foreground = Brushes.White
+        };
+        var layout = new StackPanel { Margin = new Thickness(16) };
+        layout.Children.Add(new TextBlock
+        {
+            Text = $"Основной луч: {primary.Name}. Выберите второй луч, который будет проверочным.",
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 12)
+        });
+        var selector = new ComboBox
+        {
+            ItemsSource = candidates,
+            DisplayMemberPath = "Name",
+            SelectedItem = _pairedGateSettings?.PrimaryGateId == primary.GateId
+                ? candidates.FirstOrDefault(g => g.GateId == _pairedGateSettings.ControlGateId)
+                : candidates.FirstOrDefault(),
+            MinHeight = 28,
+            Margin = new Thickness(0, 0, 0, 14)
+        };
+        if (selector.SelectedItem == null) selector.SelectedIndex = 0;
+        layout.Children.Add(selector);
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        var bind = new Button { Content = "Привязать", MinWidth = 100, Padding = new Thickness(10, 5), Margin = new Thickness(0, 0, 8, 0), IsDefault = true };
+        var cancel = new Button { Content = "Отмена", MinWidth = 90, Padding = new Thickness(10, 5), IsCancel = true };
+        bind.Click += (_, _) => { if (selector.SelectedItem != null) dialog.DialogResult = true; };
+        buttons.Children.Add(bind);
+        buttons.Children.Add(cancel);
+        layout.Children.Add(buttons);
+        dialog.Content = layout;
+
+        if (dialog.ShowDialog() == true && selector.SelectedItem is TrafficGateDefinition control)
+        {
+            _pairedGateSettings = new TrafficGatePairSettings(primary.GateId, control.GateId, 0.20, 60.0);
+            TxtTrafficStatus.Text = $"Проверочный луч «{control.Name}» привязан к «{primary.Name}». Он только подтверждает проход; в подсчёт включается один проход по основному лучу.";
+        }
+        else
+        {
+            TxtTrafficStatus.Text = $"Луч «{primary.Name}» выбран. Привязка проверочного луча не изменена.";
+        }
     }
 
     private void DrawGate_Click(object sender, RoutedEventArgs e)
@@ -667,7 +718,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
             return;
         _selectedCrossing = row;
         _playbackTimer.Stop();
-        BtnVideoPlay.Content = "▶ Продолжить";
+        BtnVideoPlay.Content = "▶ Воспроизвести";
         try
         {
             _playbackCapture ??= new VideoCapture(_videoPath, VideoCaptureAPIs.ANY);
@@ -684,7 +735,8 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
             _isUpdatingPlaybackPosition = false;
             UpdatePlaybackTime(targetFrame);
             RedrawGate();
-            TxtTrafficStatus.Text = $"Событие: кадр {row.FrameIndex:N0}, {row.TimeDisplay}, Track ID {row.TrackId}, {row.DetectorLabel}, уверенность {row.Confidence:P1}. Воспроизведение приостановлено; анализ не останавливался.";
+            BtnVideoPlay.Content = "▶ Воспроизвести";
+            TxtTrafficStatus.Text = $"Событие: кадр {row.FrameIndex:N0}, {row.TimeDisplay}, Track ID {row.TrackId}, {row.DetectorLabel}, уверенность {row.Confidence:P1}. Кадр показан неподвижно; воспроизведение остановлено.";
         }
         catch (Exception ex)
         {
@@ -701,6 +753,10 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
             return;
         }
         BtnRunAnalysis.IsEnabled = false;
+        // The visible preview is operator-controlled and must remain frozen while
+        // the independent analysis decoder processes frames in the background.
+        _playbackTimer.Stop();
+        BtnVideoPlay.Content = "▶ Воспроизвести";
         _crossings.Clear();
         _lastGateCrossingTimes.Clear();
         _tracks.Clear();
@@ -781,15 +837,9 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                         cameraMotionWasUntrusted = true;
                     }
 
-                    // Keep the existing preview useful during analysis: refresh at a
-                    // bounded rate and draw the compensated, frame-local road-plane gates.
-                    int previewStride = Math.Max(1, (int)Math.Round(Math.Max(1, _videoFps) / 3.0));
-                    if (frame.FrameIndex % previewStride == 0)
-                        await Dispatcher.InvokeAsync(() =>
-                        {
-                            ShowFrame(bgr);
-                            RedrawGate();
-                        });
+                    // No ShowFrame call here: analysis must never animate or replace the
+                    // paused operator preview. The journal is the only analysis action
+                    // that seeks the visible frame.
 
                     foreach (var item in tracked)
                     {
@@ -871,9 +921,16 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                                 memorySample.Fingerprint, memorySample.CropJpeg, aspectRatio);
                             crossingRow.ManualReviewed = classification.AxleStatus == TrafficAxleReviewStatus.Confirmed;
                             crossingRow.PairDirectionKey = normalizedPairDirection;
-                            crossingRow.IsCounted = !pairResult.PairConfigured || pairResult.Confirmed;
-                            crossingRow.PairStatus = !pairResult.PairConfigured ? "—" : pairResult.Confirmed
-                                ? "Подтверждено парным створом" : "Ожидает второй створ";
+                            crossingRow.IsCounted = !pairResult.PairConfigured ||
+                                pairReconciler?.IsCountable(crossing.GateId, crossing.TrackId,
+                                    normalizedPairDirection, physicalPassageId) == true;
+                            crossingRow.PairStatus = !pairResult.PairConfigured ? "—" :
+                                !pairResult.Confirmed
+                                    ? (crossing.GateId == _pairedGateSettings!.PrimaryGateId
+                                        ? "Ожидает проверочный луч" : "Ожидает основной луч")
+                                    : crossing.GateId == _pairedGateSettings!.PrimaryGateId
+                                        ? "Подтверждено проверочным лучом"
+                                        : "Проверочный проход · не считать отдельно";
                             string pairRowKey = crossing.GateId + "|" + physicalPassageId + "|" + normalizedPairDirection;
                             pairRowsByKey[pairRowKey] = crossingRow;
                             if (pairResult.Confirmed && pairResult.MatchedGateId != null)
@@ -881,8 +938,12 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                                 string partnerKey = pairResult.MatchedGateId + "|" + physicalPassageId + "|" + normalizedPairDirection;
                                 if (pairRowsByKey.TryGetValue(partnerKey, out var partnerRow))
                                 {
-                                    partnerRow.IsCounted = true;
-                                    partnerRow.PairStatus = "Подтверждено парным створом";
+                                    partnerRow.IsCounted = pairReconciler.IsCountable(
+                                        partnerRow.GateId, partnerRow.TrackId,
+                                        partnerRow.PairDirectionKey, partnerRow.PhysicalPassageId);
+                                    partnerRow.PairStatus = partnerRow.GateId == _pairedGateSettings.PrimaryGateId
+                                        ? "Подтверждено проверочным лучом"
+                                        : "Проверочный проход · не считать отдельно";
                                 }
                             }
                             // Marshal each event to the UI-bound collection immediately; the analysis decoder keeps running independently.
@@ -994,8 +1055,11 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
             {
                 foreach (var sameTrack in _crossings.Where(x => x.TrackId == row.TrackId))
                 {
-                    sameTrack.IsCounted = row.IsCounted;
-                    sameTrack.PairStatus = row.IsCounted ? "Учтено вручную" : "Отклонено вручную";
+                    sameTrack.IsCounted = row.IsCounted &&
+                        (_pairedGateSettings == null || sameTrack.GateId == _pairedGateSettings.PrimaryGateId);
+                    sameTrack.PairStatus = !row.IsCounted ? "Отклонено вручную" :
+                        _pairedGateSettings != null && sameTrack.GateId == _pairedGateSettings.ControlGateId
+                            ? "Проверочный проход · не считать отдельно" : "Учтено вручную";
                 }
                 PersistCurrentReview();
                 GridTrafficIntervals.ItemsSource = BuildIntervals(_videoDuration);
@@ -1037,7 +1101,9 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         {
             var reviews = _crossings.GroupBy(x => x.TrackId, StringComparer.Ordinal).Select(g =>
             {
-                var row = g.Last();
+                var row = _pairedGateSettings == null
+                    ? g.Last()
+                    : g.FirstOrDefault(x => x.GateId == _pairedGateSettings.PrimaryGateId) ?? g.Last();
                 if (!Enum.TryParse<TrafficVehicleCategory>(row.Category, true, out var category))
                     throw new InvalidDataException($"Неизвестная категория {row.Category}.");
                 return new TrafficManualReviewRecord(row.TrackId, category, row.AxleCount,
@@ -1045,6 +1111,19 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                     row.DetectorLabel, row.Confidence, row.ManualCorrected, row.IsCounted);
             }).ToArray();
             TrafficAnalysisStore.SaveManualReview(_databasePath, _analysisId, reviews, _videoDuration, 900);
+            if (_pairedGateSettings != null)
+            {
+                using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+                {
+                    DataSource = _databasePath, Mode = SqliteOpenMode.ReadWrite, Pooling = false
+                }.ToString());
+                connection.Open();
+                using var command = connection.CreateCommand();
+                command.CommandText = "UPDATE traffic_crossings SET is_counted=0 WHERE analysis_id=$analysis AND gate_id=$control;";
+                command.Parameters.AddWithValue("$analysis", _analysisId);
+                command.Parameters.AddWithValue("$control", _pairedGateSettings.ControlGateId);
+                command.ExecuteNonQuery();
+            }
         }
         catch (Exception ex)
         {

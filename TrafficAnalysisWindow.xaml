@@ -41,11 +41,7 @@
                 <ListBox x:Name="LstGates" Width="310" Height="52" SelectionChanged="GateSelectionChanged"
                          Background="#0F172A" Foreground="#F8FAFC"
                          ToolTip="Выберите створ, который будете рисовать или очищать. Поддерживается пять и более подходов."/>
-                 <TextBlock Text="Парный контроль:" VerticalAlignment="Center" Margin="8,0,4,0"/>
-                 <ComboBox x:Name="CmbControlGate" Width="190" Margin="0,0,6,0"
-                           ToolTip="Выберите второй створ на том же участке дороги без примыканий."/>
-                 <Button Content="Связать" Click="ConfigureGatePair_Click" Padding="10,5"
-                         ToolTip="Связать выбранный основной створ с контрольным для сверки одинаковых Track ID и направления."/>
+                 <TextBlock Text="Щёлкните по готовому лучу, чтобы привязать проверочный." Foreground="#CBD5E1" VerticalAlignment="Center" Margin="8,0,4,0"/>
             </WrapPanel>
             <TextBlock x:Name="TxtVideoInfo" Text="Видео не выбрано" Foreground="#CBD5E1" Margin="2,8,2,2"/>
             <TextBlock x:Name="TxtModelInfo" Text="YOLOX-S не загружена" Foreground="#FBBF24" Margin="2,2,2,2"/>

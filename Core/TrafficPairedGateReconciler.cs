@@ -95,6 +95,15 @@ public sealed class TrafficPairedGateReconciler
             string.IsNullOrWhiteSpace(physicalPassageId) ? trackId : physicalPassageId,
             normalizedDirection));
 
+    /// <summary>
+    /// A paired control gate verifies the primary passage but is never a second
+    /// countable vehicle event. Only the configured primary gate contributes to totals.
+    /// </summary>
+    public bool IsCountable(string gateId, string trackId, string normalizedDirection,
+        string? physicalPassageId = null) =>
+        string.Equals(gateId, _settings.PrimaryGateId, StringComparison.Ordinal) &&
+        IsConfirmed(gateId, trackId, normalizedDirection, physicalPassageId);
+
     private static string PassageIdentity(TrafficGateCrossingEvent crossing) =>
         string.IsNullOrWhiteSpace(crossing.PhysicalPassageId) ? crossing.TrackId : crossing.PhysicalPassageId;
 
