@@ -29,7 +29,7 @@ namespace ExpertNormCAD.Engines
             bool cpuIsNearZero, TimeSpan elapsed, TimeSpan totalTimeout,
             bool activeWorkDetected = false) =>
             elapsed >= totalTimeout ||
-            (cpuIsNearZero && zeroCpu >= ZeroCpuLimit) ||
+            (cpuIsNearZero && zeroCpu >= ZeroCpuLimit && !activeWorkDetected) ||
             (outputAndFileIdle >= OutputAndFileIdleLimit && !activeWorkDetected);
 
         public static bool ShouldFailBalancedJobObject(bool rootAssignedToJobObject, bool rootExitedSuccessfully) =>
@@ -282,8 +282,8 @@ namespace ExpertNormCAD.Engines
                         if (activeWorkDetected)
                             lock (sync) lastExternalActivityUtc = nowUtc;
                         bool cpuIsNearZero = cpuPct <= PhotogrammetryWatchdogPolicy.NearZeroCpuPercentAllCores;
-                        if (cpuIsNearZero) zeroCpuSinceUtc ??= nowUtc;
-                        else zeroCpuSinceUtc = null;
+                        if (activeWorkDetected || !cpuIsNearZero) zeroCpuSinceUtc = null;
+                        else zeroCpuSinceUtc ??= nowUtc;
                         TimeSpan zeroCpuDuration = zeroCpuSinceUtc.HasValue ? nowUtc - zeroCpuSinceUtc.Value : TimeSpan.Zero;
                         TimeSpan externalIdle;
                         string outputTailText;
