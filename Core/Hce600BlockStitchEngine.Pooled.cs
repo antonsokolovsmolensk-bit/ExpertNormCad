@@ -1245,6 +1245,7 @@ public static partial class Hce600BlockStitchEngine
                 string pooledSim3TransformPath = Path.Combine(workspace, "HCE600_MODEL_ALIGNER_SIM3.txt");
                 bool requiresFilteredDenseRebuild = false;
                 Hce600RtkCameraResidualReport? residualReportForZoning = null;
+                Hce600Sim3Fit? sim3Fit = null;
                 if (groundRelativeMapper)
                 {
                     // Preserve a local-coordinate dense cloud before any georeference step.
@@ -1328,7 +1329,7 @@ public static partial class Hce600BlockStitchEngine
                         selectedModel, alignerReferences);
                     // Robust C# RANSAC + Umeyama SVD: reject centimetre-inconsistent camera
                     // centres before transforming either sparse model or the preserved dense PLY.
-                    var sim3Fit = Hce600RansacSim3.FitFromFiles(
+                    sim3Fit = Hce600RansacSim3.FitFromFiles(
                         Path.Combine(preAlignTxt, "images.txt"), alignerReferences);
                     Hce600RansacSim3.WriteTransform(alignerTransform, sim3Fit);
                     string alignedMetadata = Path.Combine(alignedModel, "HCE600_SPARSE_ALIGNED_FULL.meta.json");
@@ -1486,7 +1487,7 @@ public static partial class Hce600BlockStitchEngine
                     // No RTK camera outliers were excluded: apply the exact COLMAP Sim3 to
                     // the preserved local dense cloud instead of running PatchMatch twice.
                     Hce600RansacSim3.TransformDensePly(
-                        localDensePlyPath, georeferencedPly, sim3Fit);
+                        localDensePlyPath, georeferencedPly, sim3Fit ?? throw new InvalidOperationException("RANSAC Sim3 was not fitted before dense PLY transform."));
                     finalDensePlyPath = georeferencedPly;
                     report.Add("  Dense Sim3: local scene_dense.ply transformed with C# RANSAC Sim3; no RTK cameras required exclusion.");
                 }

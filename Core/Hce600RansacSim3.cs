@@ -189,7 +189,7 @@ public static class Hce600RansacSim3
             D3 x = pair.Source - mx, y = pair.Target - my;
             double[] xv = { x.X, x.Y, x.Z }, yv = { y.X, y.Y, y.Z };
             for (int r=0;r<3;r++) for(int c=0;c<3;c++) covariance[r,c] += yv[r]*xv[c];
-            variance += x.LengthSquared();
+            variance += x.LengthSquared;
         }
         if (variance < 1e-8) return false;
         var gram = new double[3,3];
