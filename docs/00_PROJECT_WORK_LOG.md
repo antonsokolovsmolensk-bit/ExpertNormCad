@@ -2793,3 +2793,15 @@ Commit `e39b910300289796149d4c0b144cf64173b9b5ab` passed the complete Windows co
 - RMS values are computed from retained PASS/WARN camera residuals and recorded in HCE600_SPARSE_OPENMVS_FILTER_QA.json. A 156-camera single component at approximately 9.9 mm plan / 10.5 mm height RMS passes even when spatial coverage is only 11.4% of the original block.
 - Ready PLY derivatives are mirrored, without moving or modifying source artifacts, into <Object>_ExpertNormCAD_Results/00_ГОТОВЫЕ_3D_PLY/: Блок_NNNN_МСК25_РАБОЧИЙ.ply, Блок_NNNN_ПОСАДКА_НА_ТОЧКИ.ply, Блок_NNNN_ОБЗОРНЫЙ_ЛОКАЛЬНЫЙ.ply, and Сводное_облако_МСК25.ply. The Field Processing window exposes the folder and a live inventory list.
 - Existing openmvs_local/scene_dense.ply reuse remains: the saved C# Sim3 is applied to the already-built dense PLY; no OpenMVS rebuild is initiated merely because sparse RTK filtering ran. This is a control-build change and requires exact-commit Windows CI plus a field run before production acceptance.
+
+## 2026-12-28 — Исправление сохранения после прямого C# RANSAC Sim3
+
+**Входная диагностика:** `uploads/20261228_194559_f2b9e8ccdb15401e80b0eda05e61450e`, блок `9FF06F7FAB5AE9EA`. В отчёте блок имеет `status=OVERVIEW`, а сообщение указывает на `NullReferenceException` при сохранении `ANCHOR_CANDIDATE`. Геопривязанный PLY при этом прошёл QA: 156 matched/inlier camera controls, 3 911 036 вершин, `qaPassed=true`.
+
+**Изменения:**
+- В `SaveCameraZonedProducts` добавлены явная проверка `georeference` и существования `georeferencedPly`, безопасная нормализация `primaryColmapNames` и `rejectedResidualRows`, а также null-safe чтение `georeference.CameraAccuracy`.
+- Если `CameraAccuracy` отсутствует, PASS/WARN центры камер восстанавливаются из residual report (при наличии координат и соответствия Primary camera names), чтобы сохранение не обрывалось после успешного Sim3.
+- UI обновляет список `00_ГОТОВЫЕ_3D_PLY` сразу после завершения основных pooled/resume операций, не только по промежуточному progress callback.
+- Добавлен интеграционный регрессионный сценарий direct C# Sim3 → camera-zone split → catalog copy, проверяющий наличие `Блок_0001_МСК25_РАБОЧИЙ.ply` и сохранность исходного PLY.
+
+**Ограничения:** код и документы меняются только в `feature/3d-cloud-pooled-recovery-20261223`; `main`, `v1.10.56` и каталоги/БД на `E:\` не затрагиваются. Реальный полевой повторный прогон ещё требуется.
