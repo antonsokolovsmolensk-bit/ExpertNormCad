@@ -1686,3 +1686,6 @@ Windows control build #3726 on `e39b910300289796149d4c0b144cf64173b9b5ab` passed
 - Кнопка «Продолжить обработку отмеченных» также принимает одну выбранную строку, когда ни один checkbox не отмечен. Для пакетной обработки нескольких блоков по-прежнему используются явные отметки checkbox.
 
 - Для pooled georeference-only отдельно отключена штатная очистка disposable SQLite: block `database.db` и его `-wal/-shm` sidecars сохраняются после успешной привязки. Исходные PLY-кандидаты не перезаписываются.
+
+- Georeference-only recovery explicitly bypasses the legacy camera-repair path, which could invoke `image_registrator`; it can also consume an existing `openmvs/scene_dense.ply` if that is the preserved source. Layer candidates are accepted only when their metadata confirms `coordinateStatus=COLMAP_LOCAL_UNREGISTERED`, preventing a second Sim3 on an already project-aligned OVERVIEW file. A sparse fallback PLY is preserved as ANCHOR_CANDIDATE if later RTK fitting fails.
+- The PLY viewer adds four-band soft elevation/ambient shading and a slightly larger footprint for higher points. This is a visual relief cue, not physical normal-based mesh lighting: source PLY point clouds do not necessarily contain surface normals.

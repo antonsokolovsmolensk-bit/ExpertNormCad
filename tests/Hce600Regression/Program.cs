@@ -906,7 +906,7 @@ static void TestHce600PooledResumeInspection(string root)
     string candidatePly = Path.Combine(candidateDirectory, "block_0001_ANCHOR_CANDIDATE.ply");
     File.WriteAllBytes(candidatePly, new byte[256]);
     File.WriteAllText(Path.ChangeExtension(candidatePly, ".json"),
-        JsonSerializer.Serialize(new { blockKey = key, pointCloudPath = candidatePly }));
+        JsonSerializer.Serialize(new { blockKey = key, pointCloudPath = candidatePly, coordinateStatus = "COLMAP_LOCAL_UNREGISTERED" }));
     var completedInspection = Hce600PooledResumeInspection.Inspect(completedOutput);
     var completedBlock = completedInspection.Queue.Blocks.Single();
     Require(completedBlock.DisplayStatus == "[Готово]" &&

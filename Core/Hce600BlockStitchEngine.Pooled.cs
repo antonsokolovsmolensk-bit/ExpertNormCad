@@ -831,7 +831,7 @@ public static partial class Hce600BlockStitchEngine
                 string existingImagesTxt = Path.Combine(txt, "images.txt");
                 string existingDensePly = Path.Combine(openMvsOutput, "scene_dense.ply");
                 string existingQaManifest = Hce600GeoreferencedBlockCatalog.GetManifestPath(workspace);
-                if (File.Exists(existingImagesTxt) && File.Exists(existingDensePly) &&
+                if (!georeferenceOnly && File.Exists(existingImagesTxt) && File.Exists(existingDensePly) &&
                     !File.Exists(existingQaManifest))
                 {
                     string repairPly = Path.Combine(openMvsOutput, "scene_dense_georef.repair.tmp.ply");
@@ -1262,6 +1262,12 @@ public static partial class Hce600BlockStitchEngine
                     string localOpenMvsOutput = Path.Combine(workspace, "openmvs_local");
                     if (!File.Exists(localDensePlyPath) || new FileInfo(localDensePlyPath).Length < 128)
                     {
+                        string standardDensePly = Path.Combine(openMvsOutput, "scene_dense.ply");
+                        if (File.Exists(standardDensePly) && new FileInfo(standardDensePly).Length >= 128)
+                            localDensePlyPath = standardDensePly;
+                    }
+                    if (!File.Exists(localDensePlyPath) || new FileInfo(localDensePlyPath).Length < 128)
+                    {
                         string? preservedCandidate = FindExistingPooledRecoveryPly(resultsRoot, blockNumber, blockPlan.Key);
                         if (!string.IsNullOrWhiteSpace(preservedCandidate))
                         {
@@ -1650,6 +1656,8 @@ public static partial class Hce600BlockStitchEngine
                 string preservedDense = Path.Combine(openMvsOutput, "scene_dense.ply");
                 if (!File.Exists(preservedDense))
                     preservedDense = Path.Combine(workspace, "openmvs_local", "scene_dense.ply");
+                if (!File.Exists(preservedDense) && usedSparseFallback && File.Exists(localDensePlyPath))
+                    preservedDense = localDensePlyPath;
                 if (File.Exists(preservedDense))
                 {
                     try
@@ -1785,7 +1793,9 @@ public static partial class Hce600BlockStitchEngine
             {
                 using var metadata = System.Text.Json.JsonDocument.Parse(File.ReadAllText(metadataPath));
                 if (metadata.RootElement.TryGetProperty("blockKey", out var key) &&
-                    string.Equals(key.GetString(), blockKey, StringComparison.OrdinalIgnoreCase))
+                    string.Equals(key.GetString(), blockKey, StringComparison.OrdinalIgnoreCase) &&
+                    metadata.RootElement.TryGetProperty("coordinateStatus", out var coordinateStatus) &&
+                    string.Equals(coordinateStatus.GetString(), "COLMAP_LOCAL_UNREGISTERED", StringComparison.OrdinalIgnoreCase))
                     return candidate;
             }
             catch (Exception ex) when (ex is IOException || ex is System.Text.Json.JsonException) { }

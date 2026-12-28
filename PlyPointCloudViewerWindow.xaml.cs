@@ -603,8 +603,9 @@ public partial class PlyPointCloudViewerWindow : Window
         double cosYaw = Math.Cos(yaw), sinYaw = Math.Sin(yaw);
         double cosPitch = Math.Cos(pitch), sinPitch = Math.Sin(pitch);
 
-        // 4-bit RGB buckets keep rendering to a bounded number of Skia draw calls.
-        var buckets = new List<SKPoint>?[4096];
+        // 4-bit RGB x 4 soft elevation-light bands keep draw calls bounded while
+        // giving relief a readable ambient/depth cue (PLY point clouds have no surface normals).
+        var buckets = new List<SKPoint>?[4096 * 4];
         foreach (var vertex in _cloud.DisplayVertices)
         {
             if (_excludedCloudPoints.Contains(CloudPointKey(vertex.X, vertex.Y, vertex.Z))) continue;
@@ -615,11 +616,12 @@ public partial class PlyPointCloudViewerWindow : Window
             float sx = (float)(width * 0.5 + _panX + rx * scale);
             float sy = (float)(height * 0.5 + _panY - screenY * scale);
             if (sx < -2 || sy < -2 || sx > width + 2 || sy > height + 2) continue;
-            int key;
-            if (vertex.HasColor)
-                key = (vertex.R >> 4) << 8 | (vertex.G >> 4) << 4 | (vertex.B >> 4);
-            else
-                key = 0x6AD;
+            int colorKey = vertex.HasColor
+                ? (vertex.R >> 4) << 8 | (vertex.G >> 4) << 4 | (vertex.B >> 4)
+                : 0x6AD;
+            double elevation = Math.Clamp((vertex.Z - minZ) / spanZ, 0.0, 1.0);
+            int lightBand = Math.Clamp((int)Math.Round(elevation * 3.0), 0, 3);
+            int key = colorKey * 4 + lightBand;
             (buckets[key] ??= new List<SKPoint>()).Add(new SKPoint(sx, sy));
         }
 
@@ -628,9 +630,17 @@ public partial class PlyPointCloudViewerWindow : Window
         {
             var points = buckets[key];
             if (points == null || points.Count == 0) continue;
-            paint.Color = _cloud.HasColor
-                ? new SKColor((byte)(((key >> 8) & 15) * 17), (byte)(((key >> 4) & 15) * 17), (byte)((key & 15) * 17))
-                : new SKColor(90, 190, 220);
+            int colorKey = key / 4;
+            int lightBand = key % 4;
+            float ambient = 0.68f + lightBand * 0.105f;
+            byte red = _cloud.HasColor ? (byte)(((colorKey >> 8) & 15) * 17) : (byte)90;
+            byte green = _cloud.HasColor ? (byte)(((colorKey >> 4) & 15) * 17) : (byte)190;
+            byte blue = _cloud.HasColor ? (byte)((colorKey & 15) * 17) : (byte)220;
+            paint.Color = new SKColor(
+                (byte)Math.Clamp((int)(red * ambient), 0, 255),
+                (byte)Math.Clamp((int)(green * ambient), 0, 255),
+                (byte)Math.Clamp((int)(blue * ambient), 0, 255));
+            paint.StrokeWidth = 2.1f + lightBand * 0.18f;
             canvas.DrawPoints(SKPointMode.Points, points.ToArray(), paint);
         }
 

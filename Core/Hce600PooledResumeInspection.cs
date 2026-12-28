@@ -159,7 +159,9 @@ public static class Hce600PooledResumeInspection
         {
             using var metadata = System.Text.Json.JsonDocument.Parse(File.ReadAllText(metadataPath));
             return metadata.RootElement.TryGetProperty("blockKey", out var key) &&
-                string.Equals(key.GetString(), expectedBlockKey, StringComparison.OrdinalIgnoreCase);
+                string.Equals(key.GetString(), expectedBlockKey, StringComparison.OrdinalIgnoreCase) &&
+                metadata.RootElement.TryGetProperty("coordinateStatus", out var coordinateStatus) &&
+                string.Equals(coordinateStatus.GetString(), "COLMAP_LOCAL_UNREGISTERED", StringComparison.OrdinalIgnoreCase);
         }
         catch (Exception ex) when (ex is IOException || ex is System.Text.Json.JsonException) { return false; }
     }
