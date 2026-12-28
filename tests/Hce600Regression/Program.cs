@@ -963,9 +963,31 @@ static void TestHce600PooledBlockDatabaseCleanup(string root)
             RmsHeightResidual = 0.03, MedianHeightResidual = 0.02
         }, sourceImages);
 
+    string versionedWorkspace = Path.Combine(output, "_PROCESS_QUEUE", "POOLED_BLOCKS", blockId + "_RUN_20261228_000001");
+    Directory.CreateDirectory(Path.Combine(versionedWorkspace, "openmvs"));
+    string versionedPly = Hce600GeoreferencedBlockCatalog.GetPointCloudPath(versionedWorkspace);
+    File.WriteAllText(versionedPly,
+        "ply\\nformat ascii 1.0\\nelement vertex 3\\nproperty double x\\nproperty double y\\nproperty double z\\nend_header\\n" +
+        "400000 4700000 100\\n400001 4700000 100\\n400000 4700001 101\\n" + new string(' ', 160),
+        new UTF8Encoding(false));
+    string versionedDatabase = Path.Combine(versionedWorkspace, "database.db");
+    File.WriteAllText(versionedDatabase, "versioned backup database", new UTF8Encoding(false));
+    File.WriteAllText(versionedDatabase + "-wal", "versioned backup WAL", new UTF8Encoding(false));
+    File.WriteAllText(versionedDatabase + "-shm", "versioned backup SHM", new UTF8Encoding(false));
+    Hce600GeoreferencedBlockCatalog.WriteManifest(versionedWorkspace, blockKey, sourceImages.Length,
+        new Hce600GeoreferenceResult
+        {
+            Success = true, GeoreferencedPlyPath = versionedPly, MatchedCameraControls = 6,
+            InlierCameraControls = 6, RmsResidual = 0.02, MedianResidual = 0.015,
+            Scale = 1.0, HeightApplied = true, VerticalSignKnown = true,
+            RmsHeightResidual = 0.03, MedianHeightResidual = 0.02
+        }, sourceImages);
+
     string cleanup = Hce600BlockStitchEngine.CleanupCompletedPooledBlockDatabaseCopies(output, blockId, blockKey);
     Require(!File.Exists(database) && !File.Exists(database + "-wal") && !File.Exists(database + "-shm"),
-        "After verified georeferenced PLY and QA manifest, only the block-local database and its sidecars may be removed.");
+        "After verified georeferenced PLY and QA manifest, only the canonical block-local database and its sidecars may be removed.");
+    Require(File.Exists(versionedDatabase) && File.Exists(versionedDatabase + "-wal") && File.Exists(versionedDatabase + "-shm"),
+        "Versioned pooled workspace copies must remain untouched even when they contain their own verified georeferenced PLY.");
     Require(File.Exists(ply) && Directory.Exists(sparseMapper) &&
             File.Exists(Path.Combine(sparseMapper, "images.bin")) &&
             File.Exists(Path.Combine(sparseMapper, "cameras.bin")) &&
