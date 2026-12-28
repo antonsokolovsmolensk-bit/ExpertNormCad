@@ -5,16 +5,17 @@ using System.Linq;
 namespace ExpertNormCAD.Core;
 
 /// <summary>
-/// Counts one directional crossing per stable TrackId and gate. Uses bottom-centre
-/// positions, signed distance hysteresis and finite-segment intersection to reduce
-/// duplicate counts from detector jitter.
+/// Counts one crossing per physical passage and gate. Short, unambiguous detector
+/// TrackId changes are bridged by predicted box overlap; distinct simultaneous or
+/// closely following vehicles keep independent passage identities.
 /// </summary>
 public sealed class TrafficGateCrossingDetector
 {
+    private const double IdentityContinuationWindowSeconds = 0.75;
+    private const double MinimumContinuationIou = 0.55;
+    private const double MinimumContinuationMargin = 0.15;
     private readonly Dictionary<string, TrackGateState> _states = new(StringComparer.Ordinal);
     private readonly HashSet<string> _counted = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, RecentCrossing> _recentCrossings = new(StringComparer.Ordinal);
-    private const double DuplicateRefractorySeconds = 0.35;
     private readonly double _hysteresisPixels;
     private readonly double _minimumSpeedPixelsPerSecond;
 
@@ -31,7 +32,7 @@ public sealed class TrafficGateCrossingDetector
     }
 
     /// <summary>
-    /// Moves remembered track positions and recent crossing coordinates into the current
+    /// Moves remembered track positions, predicted velocities and boxes into the current
     /// frame coordinate system before testing this frame's vehicle observations.
     /// </summary>
     public void ApplyFrameTransform(TrafficAffineTransform transform)
@@ -41,13 +42,15 @@ public sealed class TrafficGateCrossingDetector
         {
             var state = _states[key];
             var point = transform.Apply(state.X, state.Y);
-            _states[key] = state with { X = point.X, Y = point.Y };
-        }
-        foreach (string key in _recentCrossings.Keys.ToArray())
-        {
-            var recent = _recentCrossings[key];
-            var point = transform.Apply(recent.X, recent.Y);
-            _recentCrossings[key] = recent with { X = point.X, Y = point.Y };
+            var velocityPoint = transform.Apply(state.X + state.VelocityX, state.Y + state.VelocityY);
+            _states[key] = state with
+            {
+                X = point.X,
+                Y = point.Y,
+                Box = TransformBox(state.Box, transform),
+                VelocityX = velocityPoint.X - point.X,
+                VelocityY = velocityPoint.Y - point.Y
+            };
         }
     }
 
@@ -70,22 +73,31 @@ public sealed class TrafficGateCrossingDetector
 
         if (!_states.TryGetValue(key, out var previous))
         {
-            _states[key] = new TrackGateState(x, y, timestampSeconds, StableSide(signedDistance));
-            return null;
+            var continuation = FindContinuation(gateId, track, timestampSeconds);
+            if (!continuation.HasValue)
+            {
+                _states[key] = NewState(track, x, y, timestampSeconds, StableSide(signedDistance));
+                return null;
+            }
+            previous = continuation.Value;
         }
 
         int side = StableSide(signedDistance);
-        if (side == 0) return null;
+        if (side == 0)
+        {
+            _states[key] = AdvanceState(previous, track, x, y, timestampSeconds, previous.Side);
+            return null;
+        }
 
         if (previous.Side == 0)
         {
-            _states[key] = new TrackGateState(x, y, timestampSeconds, side);
+            _states[key] = AdvanceState(previous, track, x, y, timestampSeconds, side);
             return null;
         }
 
         if (side == previous.Side)
         {
-            _states[key] = new TrackGateState(x, y, timestampSeconds, side);
+            _states[key] = AdvanceState(previous, track, x, y, timestampSeconds, side);
             return null;
         }
 
@@ -94,30 +106,20 @@ public sealed class TrafficGateCrossingDetector
         double dy = y - previous.Y;
         double speed = elapsed > 0 ? Math.Sqrt(dx * dx + dy * dy) / elapsed : 0;
         bool intersects = gate.TryGetSegmentIntersectionParameter(previous.X, previous.Y, x, y, out double fraction);
-        _states[key] = new TrackGateState(x, y, timestampSeconds, side);
+        _states[key] = AdvanceState(previous, track, x, y, timestampSeconds, side);
 
-        if (!intersects || elapsed <= 0 || speed < _minimumSpeedPixelsPerSecond || _counted.Contains(key))
+        string physicalKey = gateId + "|" + previous.PhysicalId;
+        if (!intersects || elapsed <= 0 || speed < _minimumSpeedPixelsPerSecond || _counted.Contains(physicalKey))
             return null;
 
-        _counted.Add(key);
+        _counted.Add(physicalKey);
         double crossingX = previous.X + (x - previous.X) * fraction;
         double crossingY = previous.Y + (y - previous.Y) * fraction;
         double crossingTime = previous.TimestampSeconds + elapsed * fraction;
-        string directionKey = gateId + "|" + (previous.Side < side ? "FORWARD" : "REVERSE");
-        if (_recentCrossings.TryGetValue(directionKey, out var recent) &&
-            crossingTime >= recent.TimestampSeconds &&
-            crossingTime - recent.TimestampSeconds < DuplicateRefractorySeconds)
-        {
-            double separation = Math.Sqrt(Math.Pow(crossingX - recent.X, 2) + Math.Pow(crossingY - recent.Y, 2));
-            double duplicateRadius = Math.Max(12.0, Math.Min(recent.BoxWidth, track.Box.Width) * 0.35);
-            if (separation <= duplicateRadius)
-                return null;
-        }
-        _recentCrossings[directionKey] = new RecentCrossing(crossingTime, crossingX, crossingY, track.Box.Width);
         return new TrafficGateCrossingEvent(
             gateId,
             track.TrackId,
-            previous.Side < side ? TrafficCrossingDirection.Forward : TrafficCrossingDirection.Reverse,
+            side > previous.Side ? TrafficCrossingDirection.Forward : TrafficCrossingDirection.Reverse,
             crossingTime,
             crossingX,
             crossingY,
@@ -127,6 +129,66 @@ public sealed class TrafficGateCrossingDetector
             track.Confidence);
     }
 
+    private TrackGateState? FindContinuation(string gateId, TrafficTrackedObject track, double timestampSeconds)
+    {
+        string prefix = gateId + "|";
+        var candidates = _states
+            .Where(pair => pair.Key.StartsWith(prefix, StringComparison.Ordinal))
+            .Select(pair => pair.Value)
+            .Where(state => state.ClassId == track.ClassId &&
+                timestampSeconds > state.TimestampSeconds &&
+                timestampSeconds - state.TimestampSeconds <= IdentityContinuationWindowSeconds)
+            .Select(state =>
+            {
+                double elapsed = timestampSeconds - state.TimestampSeconds;
+                var predicted = state.Box.Offset(state.VelocityX * elapsed, state.VelocityY * elapsed);
+                double widthRatio = Math.Min(predicted.Width, track.Box.Width) / Math.Max(1.0, Math.Max(predicted.Width, track.Box.Width));
+                double heightRatio = Math.Min(predicted.Height, track.Box.Height) / Math.Max(1.0, Math.Max(predicted.Height, track.Box.Height));
+                double distance = Math.Sqrt(
+                    Math.Pow(predicted.BottomCenterX - track.Box.BottomCenterX, 2) +
+                    Math.Pow(predicted.BottomCenterY - track.Box.BottomCenterY, 2));
+                return new { State = state, Iou = predicted.IntersectionOverUnion(track.Box),
+                    WidthRatio = widthRatio, HeightRatio = heightRatio, Distance = distance };
+            })
+            .Where(x => x.WidthRatio >= 0.65 && x.HeightRatio >= 0.65 &&
+                x.Iou >= MinimumContinuationIou &&
+                x.Distance <= Math.Max(12.0, Math.Min(track.Box.Width, track.Box.Height) * 0.45))
+            .OrderByDescending(x => x.Iou)
+            .ToArray();
+
+        if (candidates.Length == 0) return null;
+        if (candidates.Length > 1 &&
+            candidates[0].Iou - candidates[1].Iou < MinimumContinuationMargin)
+            return null;
+        return candidates[0].State;
+    }
+
+    private static TrackGateState NewState(
+        TrafficTrackedObject track, double x, double y, double timestampSeconds, int side) =>
+        new(x, y, timestampSeconds, side, track.Box, track.TrackId, 0, 0, track.ClassId, track.Label);
+
+    private static TrackGateState AdvanceState(
+        TrackGateState previous, TrafficTrackedObject track,
+        double x, double y, double timestampSeconds, int side)
+    {
+        double elapsed = timestampSeconds - previous.TimestampSeconds;
+        double vx = elapsed > 1e-6 ? (x - previous.X) / elapsed : previous.VelocityX;
+        double vy = elapsed > 1e-6 ? (y - previous.Y) / elapsed : previous.VelocityY;
+        return new TrackGateState(x, y, timestampSeconds, side, track.Box,
+            previous.PhysicalId, vx, vy, track.ClassId, track.Label);
+    }
+
+    private static TrafficBoundingBox TransformBox(TrafficBoundingBox box, TrafficAffineTransform transform)
+    {
+        var points = new[]
+        {
+            transform.Apply(box.Left, box.Top), transform.Apply(box.Right, box.Top),
+            transform.Apply(box.Left, box.Bottom), transform.Apply(box.Right, box.Bottom)
+        };
+        return new TrafficBoundingBox(points.Min(p => p.X), points.Min(p => p.Y),
+            points.Max(p => p.X), points.Max(p => p.Y));
+    }
+
     private int StableSide(double distance)
     {
         if (distance > _hysteresisPixels) return 1;
@@ -134,8 +196,10 @@ public sealed class TrafficGateCrossingDetector
         return 0;
     }
 
-    private readonly record struct TrackGateState(double X, double Y, double TimestampSeconds, int Side);
-    private readonly record struct RecentCrossing(double TimestampSeconds, double X, double Y, double BoxWidth);
+    private readonly record struct TrackGateState(
+        double X, double Y, double TimestampSeconds, int Side,
+        TrafficBoundingBox Box, string PhysicalId, double VelocityX, double VelocityY,
+        int ClassId, string Label);
 }
 
 public readonly record struct TrafficGate(double X1, double Y1, double X2, double Y2)

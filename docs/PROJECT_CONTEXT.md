@@ -10492,3 +10492,10 @@ The pooled engine preserves all three categories as separate outputs. A failed R
 - A subsequent return to the original camera view can therefore reacquire the original stationary features instead of comparing against a frame captured during the pan. Accepted frame-to-frame transforms continue to advance the trusted reference normally.
 - The 45-degree synthetic pan/return regression verifies that the large rotation is rejected and the original view can be reacquired. This does not claim compensation while the camera is outside the safe motion envelope; temporary road-plane beams during the pan and real-video validation remain open work.
 - Scope is limited to Traffic. HCE600 processing data, pooled queues, main, and stable v1.10.56 are untouched.
+
+
+## Traffic physical passage identity — TrackId switch and close-following vehicles (28.12.2026)
+
+- Gate crossing state now carries a gate-local physical passage identity independent of the current tracker TrackId. When a new TrackId appears, the detector may inherit a prior trajectory only if the predicted bounding box has high overlap, compatible dimensions/class, a short time gap, and a clear best-match margin. Ambiguous matches remain separate rather than being merged.
+- The broad 0.35-second same-direction spatial refractory suppression was removed. It could suppress a distinct vehicle following closely behind another vehicle. Each physical passage is counted once per gate; separate concurrently tracked vehicles remain independently countable.
+- TrafficRegression covers a synthetic TrackId switch on the same predicted box and two different vehicles crossing less than 0.35 seconds apart. This is conservative single-camera association, not a general appearance-based re-identification guarantee. Paired-gate continuity across TrackId changes and real-video acceptance remain open work.

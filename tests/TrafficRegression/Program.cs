@@ -395,17 +395,34 @@ try
         "Gate counted the same TrackId more than once.");
 
 
-    var refractoryGate = new TrafficGateCrossingDetector(hysteresisPixels: 1, minimumSpeedPixelsPerSecond: 0.1);
     TrafficTrackedObject MakeTrack(string id, double centerX, int age) =>
         new(id, new TrafficBoundingBox(centerX - 10, 0, centerX + 10, 20), .9, 2, "car", age);
-    refractoryGate.Observe("REFRACTORY", gate, MakeTrack("A", 0, 1), 0);
-    refractoryGate.Observe("REFRACTORY", gate, MakeTrack("A", 10, 2), .1);
-    Require(refractoryGate.Observe("REFRACTORY", gate, MakeTrack("A", 20, 3), .2) != null,
-        "First vehicle did not cross the refractory test gate.");
-    refractoryGate.Observe("REFRACTORY", gate, MakeTrack("B", 1, 1), .05);
-    refractoryGate.Observe("REFRACTORY", gate, MakeTrack("B", 11, 2), .15);
-    Require(refractoryGate.Observe("REFRACTORY", gate, MakeTrack("B", 21, 3), .25) is null,
-        "A near-identical second track crossing within 0.35 seconds must be suppressed.");
+
+    // A ByteTrack ID switch on the same predicted vehicle box must retain one physical passage.
+    var idSwitchGate = new TrafficGateCrossingDetector(hysteresisPixels: 1, minimumSpeedPixelsPerSecond: 0.1);
+    idSwitchGate.Observe("ID-SWITCH", gate, MakeTrack("A", 0, 1), 0);
+    idSwitchGate.Observe("ID-SWITCH", gate, MakeTrack("A", 10, 2), .1);
+    var switchedCrossing = idSwitchGate.Observe("ID-SWITCH", gate, MakeTrack("B", 20, 1), .2);
+    Require(switchedCrossing != null && switchedCrossing.TrackId == "B",
+        "A new TrackId with a unique, high-IoU predicted continuation must inherit the crossing trajectory.");
+    Require(idSwitchGate.Observe("ID-SWITCH", gate, MakeTrack("B", 30, 2), .3) is null,
+        "The same physical vehicle was counted again after a TrackId switch.");
+
+    // Two genuinely distinct vehicles following closely must both be counted, even inside 0.35 seconds.
+    var followingGate = new TrafficGateCrossingDetector(hysteresisPixels: 1, minimumSpeedPixelsPerSecond: 0.1);
+    TrafficGateCrossingEvent? firstFollowing = null;
+    TrafficGateCrossingEvent? secondFollowing = null;
+    for (int frame = 0; frame <= 4; frame++)
+    {
+        double time = frame * 0.1;
+        var first = followingGate.Observe("FOLLOWING", gate, MakeTrack("CAR-A", frame * 10, frame + 1), time);
+        var second = followingGate.Observe("FOLLOWING", gate, MakeTrack("CAR-B", frame * 10 - 20, frame + 1), time);
+        if (first != null) firstFollowing = first;
+        if (second != null) secondFollowing = second;
+    }
+    Require(firstFollowing != null && secondFollowing != null &&
+            secondFollowing.TimestampSeconds - firstFollowing.TimestampSeconds < 0.35,
+        "Two separate vehicles following in the same lane within 0.35 seconds must not be merged or suppressed.");
 
     // Multi-approach intersection: one TrackId crosses an inbound gate and a different outbound gate.
     var movementGates = new[]
