@@ -783,15 +783,20 @@ namespace ExpertNormCAD
             return Hce600ResumeArtifactRecovery.ResolveStitchOutputRoot(_selectedRoot);
         }
 
-        private string GetHce600PooledOutputRoot()
+        private string GetHce600PooledOutputRoot(bool requireExistingRun = false)
         {
             if (string.IsNullOrWhiteSpace(_selectedRoot) || !Directory.Exists(_selectedRoot))
                 throw new InvalidOperationException("Сначала выберите папку проекта HCE600.");
-            string fullRoot = Path.GetFullPath(_selectedRoot);
-            string parent = Directory.GetParent(fullRoot)?.FullName ??
-                Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
-            string sourceName = new DirectoryInfo(fullRoot).Name;
-            return Path.Combine(parent, sourceName + "_ExpertNormCAD_Results", "HCE600_Stitch_Pooled");
+
+            string? existingRun = Hce600PooledRunLocator.FindLatestExistingRunForObject(_selectedRoot);
+            if (!string.IsNullOrWhiteSpace(existingRun))
+                return existingRun;
+
+            if (requireExistingRun)
+                throw new DirectoryNotFoundException(
+                    "Не найден существующий HCE600_Stitch_Pooled_GLOBAL_* с _PROCESS_QUEUE\\pooled-queue-state.v2.json. Новый каталог при проверке не создаётся.");
+
+            return Hce600PooledRunLocator.GetDefaultPooledRootForObject(_selectedRoot);
         }
 
         private async void BtnInspectResumeBlocks_Click(object sender, RoutedEventArgs e)
@@ -800,7 +805,7 @@ namespace ExpertNormCAD
             try
             {
                 bool pooledMode = ChkUsePooledHce600.IsChecked == true;
-                string outputRoot = pooledMode ? GetHce600PooledOutputRoot() : GetHce600StitchOutputRoot();
+                string outputRoot = pooledMode ? GetHce600PooledOutputRoot(requireExistingRun: true) : GetHce600StitchOutputRoot();
                 string graphRoot = Path.Combine(outputRoot, "_IMAGE_TASK_GRAPH");
                 _isAnalyzing = true;
                 BtnInspectResumeBlocks.IsEnabled = false;
@@ -1574,12 +1579,10 @@ namespace ExpertNormCAD
             }
 
             string fullRoot = Path.GetFullPath(_selectedRoot);
-            string parent = Directory.GetParent(fullRoot)?.FullName ??
-                Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
-            string sourceName = new DirectoryInfo(fullRoot).Name;
             bool pooledMode = ChkUsePooledHce600.IsChecked == true;
-            string output = Path.Combine(parent, sourceName + "_ExpertNormCAD_Results",
-                pooledMode ? "HCE600_Stitch_Pooled" : "HCE600_Stitch_Current");
+            string output = pooledMode
+                ? GetHce600PooledOutputRoot()
+                : GetHce600StitchOutputRoot();
             bool resumePooled = pooledMode && File.Exists(Hce600PooledManifestStore.GetPath(output));
 
             _isAnalyzing = true;
