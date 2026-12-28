@@ -25,6 +25,17 @@ namespace ExpertNormCAD.Engines
             bool ioWriteIncreased, bool monitoredFilesChanged) =>
             cpuPercentAllCores > OpenMvsActiveCpuPercentAllCores || ioWriteIncreased || monitoredFilesChanged;
 
+        public static bool ShouldMonitorOpenMvsActivityFile(string relativePath)
+        {
+            if (string.IsNullOrWhiteSpace(relativePath)) return false;
+            string normalized = relativePath.Replace('\\', '/').TrimStart('/');
+            string firstSegment = normalized.Split('/')[0];
+            // The application writes its own periodic samples under logs/. Those are not
+            // evidence that the external OpenMVS process is doing work. Native OpenMVS
+            // DensifyPointCloud-*.log files are in the working-directory root and remain monitored.
+            return !firstSegment.Equals("logs", StringComparison.OrdinalIgnoreCase);
+        }
+
         public static bool ShouldTerminate(TimeSpan outputAndFileIdle, TimeSpan zeroCpu,
             bool cpuIsNearZero, TimeSpan elapsed, TimeSpan totalTimeout,
             bool activeWorkDetected = false) =>
@@ -79,11 +90,15 @@ namespace ExpertNormCAD.Engines
             TimeSpan effectiveOverallTimeout = overallTimeout ?? PhotogrammetryWatchdogPolicy.DefaultStageTimeout;
             if (effectiveOverallTimeout <= TimeSpan.Zero)
                 throw new ArgumentOutOfRangeException(nameof(overallTimeout), "Общий таймаут этапа должен быть положительным.");
+            bool isOpenMvsLongStage = engine.Equals("OpenMVS", StringComparison.OrdinalIgnoreCase) &&
+                (stage.Contains("DensifyPointCloud", StringComparison.OrdinalIgnoreCase) ||
+                 stage.Contains("ReconstructMesh", StringComparison.OrdinalIgnoreCase) ||
+                 stage.Contains("TextureMesh", StringComparison.OrdinalIgnoreCase));
             var tail = new Queue<string>();
             var outputTail = new Queue<string>();
             var sync = new object();
             DateTime lastExternalActivityUtc = DateTime.UtcNow;
-            string lastActivityFileSignature = GetActivityFileSignature(activityFilePath);
+            string lastActivityFileSignature = GetActivityFileSignature(activityFilePath, excludeSupervisorLogs: isOpenMvsLongStage);
             ulong previousIoWriteBytes = 0;
             bool hasPreviousIoSample = false;
             DateTime? zeroCpuSinceUtc = null;
@@ -253,7 +268,7 @@ namespace ExpertNormCAD.Engines
                     if (exitTask.IsCompleted) break;
                     try
                     {
-                        string currentFileSignature = GetActivityFileSignature(activityFilePath);
+                        string currentFileSignature = GetActivityFileSignature(activityFilePath, excludeSupervisorLogs: isOpenMvsLongStage);
                         bool monitoredFilesChanged = !string.Equals(
                             currentFileSignature, lastActivityFileSignature, StringComparison.Ordinal);
                         if (monitoredFilesChanged)
@@ -273,10 +288,6 @@ namespace ExpertNormCAD.Engines
                             previousIoWriteBytes = tree.WriteBytes;
                             hasPreviousIoSample = true;
                         }
-                        bool isOpenMvsLongStage = engine.Equals("OpenMVS", StringComparison.OrdinalIgnoreCase) &&
-                            (stage.Contains("DensifyPointCloud", StringComparison.OrdinalIgnoreCase) ||
-                             stage.Contains("ReconstructMesh", StringComparison.OrdinalIgnoreCase) ||
-                             stage.Contains("TextureMesh", StringComparison.OrdinalIgnoreCase));
                         bool activeWorkDetected = isOpenMvsLongStage &&
                             PhotogrammetryWatchdogPolicy.IsOpenMvsWorkActive(cpuPct, ioWriteIncreased, monitoredFilesChanged);
                         if (activeWorkDetected)
@@ -435,7 +446,7 @@ namespace ExpertNormCAD.Engines
             return false;
         }
 
-        private static string GetActivityFileSignature(string? path)
+        private static string GetActivityFileSignature(string? path, bool excludeSupervisorLogs = false)
         {
             if (string.IsNullOrWhiteSpace(path)) return "<none>";
             var parts = new List<string>();
@@ -453,6 +464,10 @@ namespace ExpertNormCAD.Engines
                         {
                             try
                             {
+                                if (excludeSupervisorLogs &&
+                                    !PhotogrammetryWatchdogPolicy.ShouldMonitorOpenMvsActivityFile(
+                                        Path.GetRelativePath(candidate, childPath)))
+                                    continue;
                                 var child = new FileInfo(childPath);
                                 newestWrite = Math.Max(newestWrite, child.LastWriteTimeUtc.Ticks);
                                 totalLength += child.Length;
