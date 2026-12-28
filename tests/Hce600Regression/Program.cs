@@ -881,7 +881,7 @@ static void TestHce600PooledResumeInspection(string root)
         inspection.OpenMvsReady == 1 && inspection.DenseReady == 1 && inspection.GeoreferenceReady == 0,
         "Pooled read-only inspection must report COLMAP, OpenMVS scene and dense PLY stage readiness independently.");
     Require(inspection.Queue.Blocks[0].Key == key &&
-        inspection.Queue.Blocks[0].ResumeGuardReason.Contains("DENSE ГОТОВ", StringComparison.Ordinal) &&
+        inspection.Queue.Blocks[0].ResumeGuardReason.Contains("ГОТОВЫЙ PLY ДОСТУПЕН ДЛЯ ДОПРИВЯЗКИ", StringComparison.Ordinal) &&
         inspection.Queue.Blocks[0].DisplayStatus == "[Ошибка]" &&
         inspection.Queue.Blocks[0].ResumeGuardLabel == "[ДОПРИВЯЗКА]" &&
         inspection.Queue.Blocks[0].Error!.Contains("Synthetic regression", StringComparison.Ordinal),

@@ -10558,3 +10558,5 @@ The pooled engine preserves all three categories as separate outputs. A failed R
 - В режиме georeference-only runner требует Resume и ровно один block key, проверяет повторно используемость базы и sparse mapper и завершает операцию ошибкой, если они не готовы. В этом режиме запрещён запуск Matching/Mapper и OpenMVS Densify; при отсутствии сохранённого dense/candidate PLY операция также прекращается без запуска Densify.
 - Если RTK core REJECT достигает порога фильтрации, sparse QA/filtering сохраняется, но ранее рассчитанный dense PLY не пересоздаётся; камера-зоны с REJECT не направляются в WORKING.
 - Кнопка «Продолжить обработку отмеченных» также принимает одну выбранную строку, когда ни один checkbox не отмечен. Для пакетной обработки нескольких блоков по-прежнему используются явные отметки checkbox.
+
+- Для pooled georeference-only отдельно отключена штатная очистка disposable SQLite: block `database.db` и его `-wal/-shm` sidecars сохраняются после успешной привязки. Исходные PLY-кандидаты не перезаписываются.

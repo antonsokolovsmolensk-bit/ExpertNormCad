@@ -1617,12 +1617,19 @@ public static partial class Hce600BlockStitchEngine
                 completed++;
                 string completionMessage = $"{(engineeringEligible ? "WORKING" : "OVERVIEW_ONLY")}; WORKING points={zones.WorkingPoints:N0}; OVERVIEW_ONLY points={zones.OverviewPoints:N0}; frames={keys.Length}; controls={georeference.InlierCameraControls}/{georeference.MatchedCameraControls}; RMS EN={georeference.RmsResidual:F3}; RMS H={georeference.RmsHeightResidual:F3}.";
                 report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: {(blockPlan.IsBridge ? "BRIDGE/TIE-ONLY" : "SURFACE")}; {completionMessage}");
-                string databaseCleanup = CleanupCompletedPooledBlockDatabaseCopies(
-                    outputRoot, blockId, blockPlan.Key);
-                if (!string.IsNullOrWhiteSpace(databaseCleanup))
+                if (georeferenceOnly)
                 {
-                    report.Add("  Pooled DB cleanup: " + databaseCleanup);
-                    progress?.Report($"POOLED {blockNumber}: {databaseCleanup}");
+                    report.Add("  Georeference-only: database.db and SQLite -wal/-shm sidecars are preserved; no database cleanup is performed.");
+                }
+                else
+                {
+                    string databaseCleanup = CleanupCompletedPooledBlockDatabaseCopies(
+                        outputRoot, blockId, blockPlan.Key);
+                    if (!string.IsNullOrWhiteSpace(databaseCleanup))
+                    {
+                        report.Add("  Pooled DB cleanup: " + databaseCleanup);
+                        progress?.Report($"POOLED {blockNumber}: {databaseCleanup}");
+                    }
                 }
                 QueueBlockDiagnostics(engineeringEligible ? "COMPLETED" : "OVERVIEW", completionMessage);
             }
