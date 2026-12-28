@@ -2732,8 +2732,8 @@ static void TestPhotogrammetryWatchdogPolicy()
 
     bool depthMapOrLogChanged = PhotogrammetryWatchdogPolicy.IsOpenMvsWorkActive(0.0, false, true);
     Require(depthMapOrLogChanged && !PhotogrammetryWatchdogPolicy.ShouldTerminate(TimeSpan.FromMinutes(15),
-            TimeSpan.FromMinutes(1), true, TimeSpan.FromMinutes(20), total, activeWorkDetected: depthMapOrLogChanged),
-        "OpenMVS depth*.dmap or DensifyPointCloud*.log updates must suppress the stdout-idle watchdog.");
+            TimeSpan.FromMinutes(10), true, TimeSpan.FromMinutes(20), total, activeWorkDetected: depthMapOrLogChanged),
+        "OpenMVS depth*.dmap or DensifyPointCloud*.log updates must suppress both idle watchdogs even when CPU is momentarily near zero.");
 
     bool ioWriteIncreased = PhotogrammetryWatchdogPolicy.IsOpenMvsWorkActive(0.0, true, false);
     Require(ioWriteIncreased && !PhotogrammetryWatchdogPolicy.ShouldTerminate(TimeSpan.FromMinutes(15),
