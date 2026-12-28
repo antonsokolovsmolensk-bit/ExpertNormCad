@@ -1,5 +1,5 @@
 # ОСНОВНОЙ ДОКУМЕНТ DOCS — EXPERTNORMCAD
-Версия документа: 40
+Версия документа: 41
 Последнее обновление: 28.12.2026
 Рабочая ветка: `feature/3d-cloud-pooled-recovery-20261223`
 
@@ -10534,3 +10534,11 @@ The pooled engine preserves all three categories as separate outputs. A failed R
 - Balanced OpenMVS CPU densification now forces `--resolution-level 2` and retains the existing 6/8 worker selection and process watchdog. Level 2 is quarter-resolution input; actual point spacing/accuracy remains a field-validation item, not a guaranteed 5–10 mm survey accuracy claim.
 - The existing pooled workspace discovery, `HCE600_Stitch_Pooled_GLOBAL_*` folder naming, saved Global Graph, Resume queue, and detection/reuse of `openmvs_local/scene_dense.ply` were not redesigned. If the local dense PLY is already valid, the code proceeds directly to Sim(3) and QA.
 - Regression covers a synthetic 87 m RTK outlier, C# sparse camera pose transformation, CSV/JSON residual output, and Balanced Level 2 selection. Windows CI must pass on the exact commit before publishing a control prerelease.
+
+
+## 28.12.2026 — RANSAC Sim3: Windows CI #3726
+
+- Exact tested HEAD: `e39b910300289796149d4c0b144cf64173b9b5ab` on `feature/3d-cloud-pooled-recovery-20261223`.
+- Windows control build #3726 completed successfully. COLMAP 4.1.1 CPU-only and OpenMVS CPU-only smoke tests, ExpertNormCAD build, raster guide regression, HCE600 filter/georeference (including RANSAC Sim3 and dense PLY output path), and isolated Traffic/SQLite regression all passed.
+- The final PLY transformer now creates the destination directory before opening the output file, covering fresh `WORKING` destinations. This fixes the regression failure seen in #3725.
+- The `[package]`-triggered publish/package steps were skipped on this commit; no control ZIP or prerelease was produced by #3726. Next: package-trigger commit, then verify exact-HEAD CI, release flags, ZIP asset and SHA-256.

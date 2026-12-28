@@ -1663,3 +1663,8 @@ Pooled GroundHCE600 no longer calls COLMAP `model_aligner`. The registered camer
 RTK camera residual CSV/JSON preserve independent plan and height residuals: PASS ≤0.05 m plan and ≤0.08 m height; WARN above PASS through 0.10 m on both axes; REJECT above 0.10 m on either axis. `image_deleter` and filtered OpenMVS rebuild are triggered only when REJECT cameras in the primary block core reach 10% of registered core cameras (minimum two). Isolated REJECT cameras remain visible in QA and their camera corridors are not admitted to WORKING.
 
 Balanced mode now uses `--resolution-level 2` (quarter-resolution input) with the existing max-thread policy (6 on 12 logical CPUs, up to 8 on larger CPUs), 60% Job Object cap, and activity-aware watchdog. Level 2 improves runtime but must not be interpreted as a guaranteed point-spacing or absolute survey-accuracy result; field QA remains required.
+
+
+## 28.12.2026 — verified RANSAC Sim3 implementation and CI correction
+
+Windows control build #3726 on `e39b910300289796149d4c0b144cf64173b9b5ab` passed all test stages, including HCE600 filter/georeference and Traffic/SQLite. The PLY transformer now creates the destination directory before writing, so a new `WORKING` folder is safe. The preceding #3725 failure was a missing output-directory setup in the regression path, not a Sim3 numerical failure. The package/publish stages were skipped without the `[package]` marker; no control release exists from #3726.
