@@ -1702,3 +1702,12 @@ Windows control build #3726 on `e39b910300289796149d4c0b144cf64173b9b5ab` passed
 Готовый локальный `openmvs_local/scene_dense.ply` по-прежнему преобразуется существующим C# Sim3 напрямую в геопривязанный PLY; после RTK residual QA и зональной фильтрации продукт попадает в `01_РЕЗУЛЬТАТЫ/POOLED/WORKING`. Matching, Mapper и OpenMVS dense reconstruction для этой операции не запускаются повторно. TXT-экспорт, который используется отдельно для вычисления RTK residual QA и существующего camera QA, не является обратной сериализацией модели в BIN и не обрабатывает TXT->BIN.
 
 Регрессия `TestHce600ColmapBinarySim3` создаёт бинарную модель с 24 000 2D observations и 24 000 track elements, применяет Sim3 с координатами порядка E=1 399 000 / N=468 000, проверяет сохранность наблюдений/треков и прямое создание PLY в `POOLED/WORKING`. Выпуск разрешается только после зелёного Windows CI на точном коммите.
+
+
+## 2026-12-28 — RTK-filtered sparse model without COLMAP image_deleter
+
+The pooled RTK exclusion stage now creates sparse_openmvs_filtered through Hce600ColmapBinaryFilter in C#. The exclusion list HCE600_RTK_EXCLUDE_IMAGE_NAMES.txt is matched against exact COLMAP image names. cameras.bin is copied byte-for-byte; images.bin retains only non-excluded images and their original poses/2D pixels; points3D.bin retains only track elements whose images survive and drops every 3D point with fewer than two surviving observations. Remaining image observations that referenced a dropped 3D point are rewritten to ulong.MaxValue (INVALID_POINT3D_ID). The external COLMAP image_deleter command is not used for this stage.
+
+A read-only TXT export remains available for the established graph-connectivity and spatial-coverage QA. This is separate from filtering: the sparse model itself is filtered and repaired in BIN format without an image_deleter process.
+
+When the completed local dense cloud openmvs_local/scene_dense.ply is already present, the RTK-filtered run reuses it and applies the C# Sim3 to the dense PLY once. REJECT camera zones are removed by camera zoning before products are routed to 01_РЕЗУЛЬТАТЫ/POOLED/WORKING; the filtered sparse model remains available for RTK QA and audit. No OpenMVS dense rebuild is started solely because the sparse derivative was filtered.

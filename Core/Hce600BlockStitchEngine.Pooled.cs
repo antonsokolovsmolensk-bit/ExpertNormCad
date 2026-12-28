@@ -1520,12 +1520,20 @@ public static partial class Hce600BlockStitchEngine
                     }
                 }
 
-                if (georeferenceOnly && requiresFilteredDenseRebuild)
+                if (groundRelativeMapper && requiresFilteredDenseRebuild && File.Exists(localDensePlyPath))
                 {
-                    // Preserve the already-computed dense PLY. RTK REJECT camera zones
-                    // are handled by per-camera zoning; do not launch another OpenMVS run.
+                    // The dense cloud is already complete. The filtered sparse model is
+                    // retained for RTK QA, while the existing local PLY is Sim3-transformed
+                    // exactly once below; rejected camera zones are removed by product zoning.
                     requiresFilteredDenseRebuild = false;
-                    report.Add("  Georeference-only mode: filtered sparse QA is retained, but the existing dense PLY is not rebuilt or overwritten; rejected camera zones remain excluded from WORKING routing.");
+                    report.Add("  RTK filter: reusing existing openmvs_local/scene_dense.ply; C# Sim3 will be applied once to the ready dense cloud, and REJECT camera zones will be excluded during WORKING routing. OpenMVS dense rebuild is skipped.");
+                }
+                else if (georeferenceOnly && requiresFilteredDenseRebuild)
+                {
+                    if (!File.Exists(localDensePlyPath))
+                        throw new FileNotFoundException("Georeference-only RTK filtering requires the existing openmvs_local/scene_dense.ply.", localDensePlyPath);
+                    requiresFilteredDenseRebuild = false;
+                    report.Add("  Georeference-only mode: the ready local dense PLY is preserved for one C# Sim3 transform; rejected camera zones are excluded during WORKING routing.");
                 }
 
                 Directory.CreateDirectory(txt);
