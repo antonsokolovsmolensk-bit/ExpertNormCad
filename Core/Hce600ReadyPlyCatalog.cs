@@ -73,7 +73,14 @@ public static class Hce600ReadyPlyCatalog
                 current.Name.StartsWith("HCE600_Stitch_Pooled", StringComparison.OrdinalIgnoreCase))
                 return current.Parent?.FullName ?? current.FullName;
             if (current.Name.Equals("01_РЕЗУЛЬТАТЫ", StringComparison.OrdinalIgnoreCase))
-                return current.Parent?.FullName ?? current.FullName;
+            {
+                DirectoryInfo? processingRoot = current.Parent;
+                if (processingRoot is not null &&
+                    (processingRoot.Name.Equals("HCE600_Stitch_Current", StringComparison.OrdinalIgnoreCase) ||
+                     processingRoot.Name.StartsWith("HCE600_Stitch_Pooled", StringComparison.OrdinalIgnoreCase)))
+                    return processingRoot.Parent?.FullName ?? processingRoot.FullName;
+                return processingRoot?.FullName ?? current.FullName;
+            }
         }
         return fullPath;
     }
