@@ -80,6 +80,7 @@ try
     TestHce600RtkResidualPolicy(root);
     TestHce600CentimetreConnectedFilteredAcceptance(root);
     TestHce600ReadyPlyCatalog(root);
+    TestHce600SaveCameraZonedProductsDirectCSharpSim3(root);
     TestHce600PooledFrameNamespace(root);
     TestHce600PooledGeoreferenceEndToEnd(root);
     TestHce600RansacSim3(root);
@@ -4416,6 +4417,49 @@ static void TestHce600CentimetreConnectedFilteredAcceptance(string root)
             Math.Abs(result.RmsPlanMeters - 0.0099) < 1e-9 &&
             Math.Abs(result.RmsHeightMeters - 0.0105) < 1e-9,
         "A 156-camera fully connected filtered model with 9.9/10.5 mm RMS must pass despite low source-block coverage.");
+}
+
+static void TestHce600SaveCameraZonedProductsDirectCSharpSim3(string root)
+{
+    // Mirrors the direct C# RANSAC Sim3 -> SaveCameraZonedProducts hand-off:
+    // a georeferenced dense PLY, primary camera centres and the shared ready-product catalog.
+    string source = Path.Combine(root, "direct-csharp-sim3-georeferenced.ply");
+    File.WriteAllText(source, """
+ply
+format ascii 1.0
+element vertex 3
+property double x
+property double y
+property double z
+property uchar red
+property uchar green
+property uchar blue
+end_header
+1398730.62 365372.77 28.08 255 0 0
+1398730.63 365372.78 28.09 255 0 0
+1398730.64 365372.79 28.10 255 0 0
+""", new UTF8Encoding(false));
+
+    var primaryCamera = new Hce600CameraAccuracy(
+        "primary_0001.jpg", 1398730.62, 365372.77, 28.08,
+        0.0099, 0.0105, true, false, false);
+    string working = Path.Combine(root, "direct-sim3-zones", "WORKING", "scene_dense_georef.ply");
+    string overview = Path.Combine(root, "direct-sim3-zones", "OVERVIEW", "scene_dense_overview.ply");
+
+    // Null optional rejected-residual rows are valid on the direct C# Sim3 route.
+    var split = Hce600PooledZoneSplitter.Split(source, working, overview,
+        new[] { primaryCamera }, CancellationToken.None, 0,
+        null, null, 0);
+    string objectResultsRoot = Path.Combine(root, "direct-sim3-object-results");
+    Hce600ReadyPlyCatalog.PublishBlockProduct(objectResultsRoot, 1,
+        Hce600ReadyPlyCatalog.ProductKind.WorkingMsk25, split.WorkingPath);
+    string readyPly = Path.Combine(Hce600ReadyPlyCatalog.GetDirectory(objectResultsRoot),
+        "Блок_0001_МСК25_РАБОЧИЙ.ply");
+    Require(split.WorkingPoints == 3 && File.Exists(readyPly) &&
+            File.ReadAllText(readyPly).Contains("element vertex 3"),
+        "Direct C# RANSAC Sim3 camera zoning must save the WORKING PLY to 00_ГОТОВЫЕ_3D_PLY without a null-argument failure.");
+    Require(File.Exists(source) && File.ReadAllText(source).Contains("element vertex 3"),
+        "Direct Sim3 product publishing must preserve the georeferenced source PLY.");
 }
 
 static void TestHce600ReadyPlyCatalog(string root)
