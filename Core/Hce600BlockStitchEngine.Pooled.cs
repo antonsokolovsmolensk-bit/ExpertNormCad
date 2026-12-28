@@ -574,11 +574,14 @@ public static partial class Hce600BlockStitchEngine
                 globalPrimaryOwners, blockKey, cameraAccuracyOptions.GroundCorridorRadiusMeters);
             if (split.WorkingPoints > 0 && contributesSurface)
                 AddBlockSurfaceProducts(split.WorkingPath, number);
+            string? overviewProductPath = null;
             if (split.OverviewPoints > 0)
-                Hce600PooledOverviewLayer.Save(resultsRoot, split.OverviewPath, number, blockKey,
+                overviewProductPath = Hce600PooledOverviewLayer.Save(resultsRoot, split.OverviewPath, number, blockKey,
                     "Точки отнесены к зонам камер, не прошедших индивидуальные допуски 1:500.",
                     "LOCAL_ENH_CAMERA_ZONED_OVERVIEW", georeference.InlierCameraControls,
                     georeference.RmsResidual, georeference.RmsHeightResidual);
+            Hce600ReadyPlyCatalog.PublishBlockProducts(outputRoot, number,
+                split.WorkingPoints > 0 ? split.WorkingPath : null, null, overviewProductPath);
             File.WriteAllText(Path.ChangeExtension(workingPly, ".json"),
                 System.Text.Json.JsonSerializer.Serialize(new
                 {
@@ -1499,13 +1502,13 @@ public static partial class Hce600BlockStitchEngine
                             throw new InvalidDataException("Не удалось экспортировать sparse_openmvs_filtered для проверки геометрии.");
 
                         var integrity = Hce600PooledSparseModelQa.EvaluateFilteredModel(
-                            fullImagesTxt, fullPointsTxt, filteredImagesTxt, filteredPointsTxt);
+                            fullImagesTxt, fullPointsTxt, filteredImagesTxt, filteredPointsTxt, residualReport);
                         string integrityPath = Path.Combine(workspace, "HCE600_SPARSE_OPENMVS_FILTER_QA.json");
                         File.WriteAllText(integrityPath,
                             System.Text.Json.JsonSerializer.Serialize(new { filter = filterStats, integrity },
                                 new System.Text.Json.JsonSerializerOptions { WriteIndented = true }),
                             new UTF8Encoding(false));
-                        report.Add($"  sparse_openmvs_filtered integrity: valid={integrity.IsValid}; cameras={integrity.FilteredCameraCount}/{integrity.FullCameraCount}; largest component={integrity.LargestComponentCameras} ({integrity.LargestComponentShare:P1}); isolated={integrity.IsolatedCameras}; coverage={integrity.CoverageRatio:P1}; observations={integrity.TrackObservations}; QA={integrityPath}.");
+                        report.Add($"  sparse_openmvs_filtered integrity: valid={integrity.IsValid}; cameras={integrity.FilteredCameraCount}/{integrity.FullCameraCount}; largest component={integrity.LargestComponentCameras} ({integrity.LargestComponentShare:P1}); isolated={integrity.IsolatedCameras}; coverage={integrity.CoverageRatio:P1}; RMS plan/height={integrity.RmsPlanMeters:F4}/{integrity.RmsHeightMeters:F4} m from {integrity.RmsCameraCount} RTK cameras; centimetre-connected acceptance={integrity.CentimetreConnectedAcceptance}; observations={integrity.TrackObservations}; QA={integrityPath}.");
                         int expectedFilteredCameras = residualReport.RegisteredCameras - residualReport.ExclusionCandidates;
                         if (filterStats.RetainedImages != (ulong)expectedFilteredCameras ||
                             integrity.FilteredCameraCount != expectedFilteredCameras)
@@ -1679,6 +1682,8 @@ public static partial class Hce600BlockStitchEngine
                                 "Требуется независимая посадка по опорным точкам / реперам. " + ex.Message);
                             anchorCandidateSaved = true;
                             anchorCandidateProductPath = anchorCandidate;
+                            Hce600ReadyPlyCatalog.PublishBlockProduct(outputRoot, blockNumber,
+                                Hce600ReadyPlyCatalog.ProductKind.AnchorCandidate, anchorCandidate);
                             report.Add($"[{blockNumber}/{executionBlocks.Count}] ANCHOR_CANDIDATE saved: {anchorCandidate}; mean reprojection={meanReprojection:F3} px; registered={registeredImagesForRecovery}; RTK controls={blockControls.Count}; not eligible for engineering DTM.");
                         }
                         else
@@ -1687,6 +1692,8 @@ public static partial class Hce600BlockStitchEngine
                                 "Dense reconstruction preserved but E/N/H georeference/engineering QA did not pass; only for visual overview.",
                                 "COLMAP_LOCAL_UNREGISTERED", 0, double.NaN, double.NaN);
                             overviewOnlySaved = true;
+                            Hce600ReadyPlyCatalog.PublishBlockProduct(outputRoot, blockNumber,
+                                Hce600ReadyPlyCatalog.ProductKind.OverviewLocal, overviewOnlyProductPath);
                             report.Add($"[{blockNumber}/{executionBlocks.Count}] OVERVIEW_ONLY saved: Только для обзорности; product={overviewOnlyProductPath}.");
                         }
                     }

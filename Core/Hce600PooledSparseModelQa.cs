@@ -44,7 +44,11 @@ public sealed record Hce600SparseModelIntegrity(
     double LargestComponentShare,
     int IsolatedCameras,
     double CoverageRatio,
-    IReadOnlyList<string> Failures);
+    IReadOnlyList<string> Failures,
+    double RmsPlanMeters = double.NaN,
+    double RmsHeightMeters = double.NaN,
+    int RmsCameraCount = 0,
+    bool CentimetreConnectedAcceptance = false);
 
 /// <summary>
 /// RTK residual classification and integrity checks for the immutable aligned model
@@ -197,7 +201,8 @@ public static class Hce600PooledSparseModelQa
         string fullImagesTxt,
         string fullPoints3DTxt,
         string filteredImagesTxt,
-        string filteredPoints3DTxt)
+        string filteredPoints3DTxt,
+        Hce600RtkCameraResidualReport? residualReport = null)
     {
         var full = ReadModel(fullImagesTxt, fullPoints3DTxt);
         var filtered = ReadModel(filteredImagesTxt, filteredPoints3DTxt);
@@ -207,21 +212,34 @@ public static class Hce600PooledSparseModelQa
         double fullCoverage = Coverage(full.Images.Values);
         double filteredCoverage = Coverage(filtered.Images.Values);
         double coverageRatio = fullCoverage > 1e-6 ? filteredCoverage / fullCoverage : 0;
+        var rtkRows = residualReport?.Rows.Where(row =>
+            (row.Status == "PASS" || row.Status == "WARN_KEEP") &&
+            row.PlanResidualMeters is double plan && double.IsFinite(plan) && plan >= 0 &&
+            row.HeightResidualMeters is double height && double.IsFinite(height) && height >= 0).ToArray()
+            ?? Array.Empty<Hce600RtkCameraResidualRow>();
+        double rmsPlan = rtkRows.Length == 0 ? double.NaN : Math.Sqrt(rtkRows.Average(row => row.PlanResidualMeters!.Value * row.PlanResidualMeters!.Value));
+        double rmsHeight = rtkRows.Length == 0 ? double.NaN : Math.Sqrt(rtkRows.Average(row => row.HeightResidualMeters!.Value * row.HeightResidualMeters!.Value));
+        bool trackIntegrity = filtered.ValidPointCount > 0 && filtered.TrackObservations >= filtered.Images.Count * 2L;
+        bool centimetreConnectedAcceptance = filtered.Images.Count >= 50 && largest >= 50 && largest == filtered.Images.Count &&
+            filtered.IsolatedCameras == 0 && trackIntegrity && rtkRows.Length >= 50 &&
+            double.IsFinite(rmsPlan) && rmsPlan <= PlanRejectThresholdMeters &&
+            double.IsFinite(rmsHeight) && rmsHeight <= HeightRejectThresholdMeters;
         var failures = new List<string>();
-        if (filtered.Images.Count < minimumCameras)
-            failures.Add($"registered cameras {filtered.Images.Count} < minimum {minimumCameras}");
+        if (filtered.Images.Count < minimumCameras && !centimetreConnectedAcceptance)
+            failures.Add($"registered cameras {filtered.Images.Count} < minimum {minimumCameras}; centimetre-connected acceptance={centimetreConnectedAcceptance}");
         if (filtered.ValidPointCount == 0)
             failures.Add("filtered model contains no 3D points with at least two observations");
         if (filtered.TrackObservations < filtered.Images.Count * 2L)
             failures.Add($"track observations {filtered.TrackObservations} < {filtered.Images.Count * 2L}");
         if (largestShare < MinimumLargestComponentShare || filtered.IsolatedCameras > 0)
             failures.Add($"connectivity failed: largest component {largest}/{filtered.Images.Count} ({largestShare:P1}), isolated cameras={filtered.IsolatedCameras}");
-        if (coverageRatio < MinimumCoverageRatio)
+        if (coverageRatio < MinimumCoverageRatio && !centimetreConnectedAcceptance)
             failures.Add($"spatial coverage ratio {coverageRatio:P1} < {MinimumCoverageRatio:P0}");
         return new Hce600SparseModelIntegrity(failures.Count == 0,
             full.Images.Count, filtered.Images.Count, minimumCameras,
             filtered.ValidPointCount, filtered.TrackObservations,
-            largest, largestShare, filtered.IsolatedCameras, coverageRatio, failures);
+            largest, largestShare, filtered.IsolatedCameras, coverageRatio, failures,
+            rmsPlan, rmsHeight, rtkRows.Length, centimetreConnectedAcceptance);
     }
 
     public static string ComputeAlignmentInputSignature(string sourceModelDirectory, string referencesPath)
