@@ -2785,3 +2785,11 @@ Commit `e39b910300289796149d4c0b144cf64173b9b5ab` passed the complete Windows co
 - Первичный Windows CI запущен на промежуточном кодовом коммите 1ecb0c610f460e909cc276464a697f9b1ed3756c (run #3744); он не является итоговой сборкой, так как после него добавляется документирование и уточнение reuse готового PLY.
 - Финальный контрольный prerelease разрешён только после успешного Windows CI на точном финальном коммите; параметры: prerelease=true, draft=false, make_latest=false, ZIP ExpertNormCAD-Standard-win-x64.zip.
 - Реальный запуск на E:\ не выполнялся. main, v1.10.56 и пользовательские данные не затрагивались.
+
+
+## 28.12.2026 — centimetre-connected RTK acceptance and common ready PLY folder
+
+- Filtered sparse-model QA now has a second engineering acceptance path: at least 50 retained cameras, one connected component containing every retained camera, zero isolated cameras, valid 3D tracks, at least 50 PASS/WARN RTK residual rows, and RMS plan/height each no greater than 0.10 m. Preferred limits remain 0.05 m plan and 0.08 m height; values up to 0.10 m are the borderline WARN band. This path bypasses only the old minimum-camera percentage and coverage-ratio gates; it does not bypass connectivity, track integrity or RTK residual checks.
+- RMS values are computed from retained PASS/WARN camera residuals and recorded in HCE600_SPARSE_OPENMVS_FILTER_QA.json. A 156-camera single component at approximately 9.9 mm plan / 10.5 mm height RMS passes even when spatial coverage is only 11.4% of the original block.
+- Ready PLY derivatives are mirrored, without moving or modifying source artifacts, into <Object>_ExpertNormCAD_Results/00_ГОТОВЫЕ_3D_PLY/: Блок_NNNN_МСК25_РАБОЧИЙ.ply, Блок_NNNN_ПОСАДКА_НА_ТОЧКИ.ply, Блок_NNNN_ОБЗОРНЫЙ_ЛОКАЛЬНЫЙ.ply, and Сводное_облако_МСК25.ply. The Field Processing window exposes the folder and a live inventory list.
+- Existing openmvs_local/scene_dense.ply reuse remains: the saved C# Sim3 is applied to the already-built dense PLY; no OpenMVS rebuild is initiated merely because sparse RTK filtering ran. This is a control-build change and requires exact-commit Windows CI plus a field run before production acceptance.

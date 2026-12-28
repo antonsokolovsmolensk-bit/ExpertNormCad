@@ -1711,3 +1711,11 @@ The pooled RTK exclusion stage now creates sparse_openmvs_filtered through Hce60
 A read-only TXT export remains available for the established graph-connectivity and spatial-coverage QA. This is separate from filtering: the sparse model itself is filtered and repaired in BIN format without an image_deleter process.
 
 When the completed local dense cloud openmvs_local/scene_dense.ply is already present, the RTK-filtered run reuses it and applies the C# Sim3 to the dense PLY once. REJECT camera zones are removed by camera zoning before products are routed to 01_РЕЗУЛЬТАТЫ/POOLED/WORKING; the filtered sparse model remains available for RTK QA and audit. No OpenMVS dense rebuild is started solely because the sparse derivative was filtered.
+
+
+## 28.12.2026 — centimetre-connected RTK acceptance and common ready PLY folder
+
+- Filtered sparse-model QA now has a second engineering acceptance path: at least 50 retained cameras, one connected component containing every retained camera, zero isolated cameras, valid 3D tracks, at least 50 PASS/WARN RTK residual rows, and RMS plan/height each no greater than 0.10 m. Preferred limits remain 0.05 m plan and 0.08 m height; values up to 0.10 m are the borderline WARN band. This path bypasses only the old minimum-camera percentage and coverage-ratio gates; it does not bypass connectivity, track integrity or RTK residual checks.
+- RMS values are computed from retained PASS/WARN camera residuals and recorded in HCE600_SPARSE_OPENMVS_FILTER_QA.json. A 156-camera single component at approximately 9.9 mm plan / 10.5 mm height RMS passes even when spatial coverage is only 11.4% of the original block.
+- Ready PLY derivatives are mirrored, without moving or modifying source artifacts, into <Object>_ExpertNormCAD_Results/00_ГОТОВЫЕ_3D_PLY/: Блок_NNNN_МСК25_РАБОЧИЙ.ply, Блок_NNNN_ПОСАДКА_НА_ТОЧКИ.ply, Блок_NNNN_ОБЗОРНЫЙ_ЛОКАЛЬНЫЙ.ply, and Сводное_облако_МСК25.ply. The Field Processing window exposes the folder and a live inventory list.
+- Existing openmvs_local/scene_dense.ply reuse remains: the saved C# Sim3 is applied to the already-built dense PLY; no OpenMVS rebuild is initiated merely because sparse RTK filtering ran. This is a control-build change and requires exact-commit Windows CI plus a field run before production acceptance.
