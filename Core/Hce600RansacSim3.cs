@@ -173,9 +173,9 @@ public static class Hce600RansacSim3
     private static double TotalSquaredResidual(Fit fit, IEnumerable<Pair> pairs) =>
         pairs.Sum(p => Math.Pow(PlanResidual(fit, p), 2) + Math.Pow(HeightResidual(fit, p), 2));
     private static D3 Apply(Fit fit, D3 p) => new(
-        (float)(fit.Scale * (fit.Rotation[0,0]*p.X + fit.Rotation[0,1]*p.Y + fit.Rotation[0,2]*p.Z) + fit.Translation.X),
-        (float)(fit.Scale * (fit.Rotation[1,0]*p.X + fit.Rotation[1,1]*p.Y + fit.Rotation[1,2]*p.Z) + fit.Translation.Y),
-        (float)(fit.Scale * (fit.Rotation[2,0]*p.X + fit.Rotation[2,1]*p.Y + fit.Rotation[2,2]*p.Z) + fit.Translation.Z));
+        fit.Scale * (fit.Rotation[0,0]*p.X + fit.Rotation[0,1]*p.Y + fit.Rotation[0,2]*p.Z) + fit.Translation.X,
+        fit.Scale * (fit.Rotation[1,0]*p.X + fit.Rotation[1,1]*p.Y + fit.Rotation[1,2]*p.Z) + fit.Translation.Y,
+        fit.Scale * (fit.Rotation[2,0]*p.X + fit.Rotation[2,1]*p.Y + fit.Rotation[2,2]*p.Z) + fit.Translation.Z);
 
     private static bool TryFitUmeyama(IReadOnlyList<Pair> pairs, out Fit fit)
     {
@@ -241,11 +241,11 @@ public static class Hce600RansacSim3
                 qy=double.Parse(p[3],CultureInfo.InvariantCulture), qz=double.Parse(p[4],CultureInfo.InvariantCulture);
             double tx=double.Parse(p[5],CultureInfo.InvariantCulture),ty=double.Parse(p[6],CultureInfo.InvariantCulture),tz=double.Parse(p[7],CultureInfo.InvariantCulture);
             Quaternion q=Quaternion.Normalize(new Quaternion((float)qx,(float)qy,(float)qz,(float)qw));
-            D3 center=-D3.Transform(new D3(tx,ty,tz),Quaternion.Conjugate(q));
+            D3 center=-Rotate(Quaternion.Conjugate(q),new D3(tx,ty,tz));
             D3 moved=Apply(new Fit(fit.Scale,fit.Rotation,new D3(fit.Tx,fit.Ty,fit.Tz)),
                 center);
             Quaternion qNew=Quaternion.Normalize(q*qInv);
-            D3 tNew=-D3.Transform(moved,qNew);
+            D3 tNew=-Rotate(qNew,moved);
             p[1]=qNew.W.ToString("R",CultureInfo.InvariantCulture);p[2]=qNew.X.ToString("R",CultureInfo.InvariantCulture);
             p[3]=qNew.Y.ToString("R",CultureInfo.InvariantCulture);p[4]=qNew.Z.ToString("R",CultureInfo.InvariantCulture);
             p[5]=tNew.X.ToString("R",CultureInfo.InvariantCulture);p[6]=tNew.Y.ToString("R",CultureInfo.InvariantCulture);p[7]=tNew.Z.ToString("R",CultureInfo.InvariantCulture);
