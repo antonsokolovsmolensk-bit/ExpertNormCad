@@ -1,5 +1,5 @@
 # ОСНОВНОЙ ДОКУМЕНТ DOCS — EXPERTNORMCAD
-Версия документа: 38
+Версия документа: 39
 Последнее обновление: 28.12.2026
 Рабочая ветка: `feature/3d-cloud-pooled-recovery-20261223`
 
@@ -10512,3 +10512,11 @@ The pooled engine preserves all three categories as separate outputs. A failed R
 
 
 - **28.12.2026 — безопасное поведение при потере стабилизации:** пока оценка движения камеры недостоверна, детектор не регистрирует пересечения по старой геометрии створов. На первом кадре после восстановления стабилизации текущие TrackId/bbox пересеиваются без события, а движение через слепой интервал не интерпретируется как пересечение. В статусе Traffic показывается временная приостановка учёта. Это безопасный fallback до реализации временных перспективных лучей на дорожной плоскости; счёт во время крупного поворота камеры пока не поддерживается.
+
+
+## Traffic road-plane projective compensation — first implementation (28.12.2026)
+
+- Camera stabilization now estimates a 3×3 projective homography from optical-flow correspondences restricted to the lower road-plane candidate region (bottom 72% of the image) and with vehicle boxes masked. This allows gradual camera yaw/pan to update the gate geometry with perspective, rather than forcing every accepted motion into a 2D similarity transform.
+- Homography acceptance is fail-closed: minimum feature/inlier counts, inlier ratio, coverage across multiple road-region cells, finite projection, bounded ROI projection and non-degenerate mapped quadrilateral are required. If any check fails, the previous trusted anchor remains and crossing counts are suppressed by the existing safety gate.
+- The 3×3 transform is applied to gate endpoints and remembered track state; bounding boxes are conservatively projected by their corners for local association. The motion estimator is explicitly a road-plane candidate fit, not a calibrated metric camera model. Because the road region is inferred from the lower image area rather than manually surveyed, real-scene acceptance is still required; strong parallax or non-road features can cause a fail-closed rejection.
+- Regression adds a gradual 45° synthetic camera-pan sequence and checks that the gate follows accumulated projective motion. A single abrupt 45° jump remains rejected if optical flow cannot establish enough inliers; the trusted anchor is preserved for reacquisition.

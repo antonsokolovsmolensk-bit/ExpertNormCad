@@ -687,9 +687,9 @@ try
         Require(Math.Abs(gateAfter.Y1 - 144) < 3.0 && Math.Abs(gateAfter.Y2 - 144) < 3.0,
             "The traffic gate was not translated with the background when the camera shifted.");
 
-        // A large pan/rotation must not overwrite the last trusted anchor frame.
-        // When the camera returns, the original stationary road features must be
-        // reacquired so the stored gate can resume its original reference.
+        // A single abrupt 45-degree change remains fail-closed because LK cannot
+        // establish enough reliable frame-to-frame correspondences. The trusted anchor
+        // must survive and be reacquired when the camera returns.
         using var rotatedRoad = new Mat();
         using var rotationMatrix = Cv2.GetRotationMatrix2D(
             new Point2f(roadFrame.Width / 2f, roadFrame.Height / 2f), 45.0, 1.0);
@@ -706,6 +706,45 @@ try
                 Math.Abs(reacquired.Transform.M02) < 3.0 &&
                 Math.Abs(reacquired.Transform.M12) < 3.0,
             "The stabilizer lost its trusted anchor and could not reacquire the original view after the camera returned.");
+    }
+
+    // Gradual camera rotation is represented by a road-plane homography, not by a
+    // fixed 12-degree affine-only envelope. A sequence of small steps accumulates to 45°.
+    using (var gradualRoadFrame = new Mat(360, 640, MatType.CV_8UC3, Scalar.Black))
+    {
+        for (int i = 0; i < 180; i++)
+        {
+            int x = (i * 73 + 19) % 620;
+            int y = (i * 47 + 23) % 340;
+            Cv2.Rectangle(gradualRoadFrame, new Rect(x, y, 8 + i % 9, 8 + i % 7),
+                new Scalar((i * 31) % 255, (i * 67) % 255, (i * 97) % 255), -1);
+            Cv2.Circle(gradualRoadFrame, new OpenCvSharp.Point((x + 31) % 640, (y + 17) % 360),
+                3 + i % 5, new Scalar(255 - (i * 11) % 255, (i * 19) % 255, (i * 43) % 255), 2);
+        }
+        using var gradualStabilizer = new TrafficCameraMotionStabilizer();
+        gradualStabilizer.Update(gradualRoadFrame);
+        var accumulatedGate = new TrafficGate(180, 230, 460, 230);
+        bool allStepsTracked = true;
+        for (int angle = 3; angle <= 45; angle += 3)
+        {
+            using var stepFrame = new Mat();
+            using var stepMatrix = Cv2.GetRotationMatrix2D(
+                new Point2f(gradualRoadFrame.Width / 2f, gradualRoadFrame.Height / 2f), angle, 1.0);
+            Cv2.WarpAffine(gradualRoadFrame, stepFrame, stepMatrix, gradualRoadFrame.Size());
+            var stepMotion = gradualStabilizer.Update(stepFrame);
+            if (!stepMotion.Applied || stepMotion.InlierFeatures < 16)
+            {
+                allStepsTracked = false;
+                break;
+            }
+            accumulatedGate = stepMotion.Transform.Apply(accumulatedGate);
+        }
+        Require(allStepsTracked,
+            "The road-plane homography did not maintain a distributed inlier set during a gradual 45-degree camera pan.");
+        Require(accumulatedGate.IsValid &&
+                Math.Abs(accumulatedGate.X1 - 180) > 25 &&
+                Math.Abs(accumulatedGate.Y1 - 230) > 25,
+            "The temporary gate geometry did not follow the accumulated perspective camera motion.");
     }
 
     // After untrusted camera motion, rebase visible tracks without fabricating a crossing.

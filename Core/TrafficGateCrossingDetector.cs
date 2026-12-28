@@ -35,7 +35,7 @@ public sealed class TrafficGateCrossingDetector
     /// Moves remembered track positions, predicted velocities and boxes into the current
     /// frame coordinate system before testing this frame's vehicle observations.
     /// </summary>
-    public void ApplyFrameTransform(TrafficAffineTransform transform)
+    public void ApplyFrameTransform(TrafficProjectiveTransform transform)
     {
         if (transform == TrafficAffineTransform.Identity) return;
         foreach (string key in _states.Keys.ToArray())
@@ -234,7 +234,7 @@ public sealed class TrafficGateCrossingDetector
             previous.PhysicalId, vx, vy, track.ClassId, track.Label);
     }
 
-    private static TrafficBoundingBox TransformBox(TrafficBoundingBox box, TrafficAffineTransform transform)
+    private static TrafficBoundingBox TransformBox(TrafficBoundingBox box, TrafficProjectiveTransform transform)
     {
         var points = new[]
         {

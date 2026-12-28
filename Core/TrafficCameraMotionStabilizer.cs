@@ -18,6 +18,8 @@ public sealed class TrafficCameraMotionStabilizer : IDisposable
     private Point2f[] _previousFeatures = Array.Empty<Point2f>();
     private bool _disposed;
 
+    private const double RoadRegionTopFraction = 0.28;
+
     public TrafficCameraMotionEstimate Update(Mat frame, IReadOnlyCollection<TrafficBoundingBox>? movingObjects = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -31,6 +33,11 @@ public sealed class TrafficCameraMotionStabilizer : IDisposable
         else throw new ArgumentException("Неподдерживаемое число каналов кадра.", nameof(frame));
 
         using var mask = new Mat(gray.Size(), MatType.CV_8UC1, Scalar.White);
+        // Prefer stationary features in the lower road-plane candidate region. Features
+        // above the horizon are deliberately excluded from the projective fit so that
+        // nearby buildings/sky do not dominate the transform used by traffic gates.
+        int roadTop = Math.Clamp((int)Math.Round(gray.Height * RoadRegionTopFraction), 0, gray.Height - 1);
+        Cv2.Rectangle(mask, new Rect(0, 0, gray.Width, roadTop), Scalar.Black, -1);
         if (movingObjects != null)
         {
             foreach (var box in movingObjects)
@@ -48,14 +55,14 @@ public sealed class TrafficCameraMotionStabilizer : IDisposable
             }
         }
 
-        Point2f[] currentFeatures = Cv2.GoodFeaturesToTrack(gray, 600, 0.01, 8,
+        Point2f[] currentFeatures = Cv2.GoodFeaturesToTrack(gray, 900, 0.01, 7,
             mask, 3, false, 0.04);
 
-        if (_previousGray == null || _previousGray.Size() != gray.Size() || _previousFeatures.Length < 12)
+        if (_previousGray == null || _previousGray.Size() != gray.Size() || _previousFeatures.Length < 16)
         {
             ReplacePrevious(gray, currentFeatures);
-            return new TrafficCameraMotionEstimate(TrafficAffineTransform.Identity, false,
-                currentFeatures.Length, 0, 0, 0, "INITIALIZED");
+            return new TrafficCameraMotionEstimate(TrafficProjectiveTransform.Identity, false,
+                currentFeatures.Length, 0, 0, 0, "INITIALIZED_ROAD_PLANE");
         }
 
         using var previousPoints = Mat.FromArray(_previousFeatures);
@@ -63,8 +70,8 @@ public sealed class TrafficCameraMotionStabilizer : IDisposable
         using var statusMat = new Mat();
         using var errorsMat = new Mat();
         Cv2.CalcOpticalFlowPyrLK(_previousGray, gray, previousPoints,
-            nextPointsMat, statusMat, errorsMat, new Size(21, 21), 3,
-            new TermCriteria(CriteriaTypes.Eps | CriteriaTypes.Count, 30, 0.01),
+            nextPointsMat, statusMat, errorsMat, new Size(31, 31), 4,
+            new TermCriteria(CriteriaTypes.Eps | CriteriaTypes.Count, 40, 0.01),
             OpticalFlowFlags.None, 0.0001);
         float[] nextPointValues = new float[_previousFeatures.Length * 2];
         byte[] status = new byte[_previousFeatures.Length];
@@ -72,151 +79,98 @@ public sealed class TrafficCameraMotionStabilizer : IDisposable
         Marshal.Copy(nextPointsMat.Data, nextPointValues, 0, nextPointValues.Length);
         Marshal.Copy(statusMat.Data, status, 0, status.Length);
         Marshal.Copy(errorsMat.Data, errors, 0, errors.Length);
-        var nextPoints = new Point2f[_previousFeatures.Length];
-        for (int i = 0; i < nextPoints.Length; i++)
-            nextPoints[i] = new Point2f(nextPointValues[i * 2], nextPointValues[i * 2 + 1]);
-
-        var from = new List<Point2f>(nextPoints.Length);
-        var to = new List<Point2f>(nextPoints.Length);
-        for (int i = 0; i < nextPoints.Length; i++)
+        var from = new List<Point2f>(nextPointValues.Length / 2);
+        var to = new List<Point2f>(nextPointValues.Length / 2);
+        for (int i = 0; i < _previousFeatures.Length; i++)
         {
             if (i >= status.Length || status[i] == 0 ||
                 (i < errors.Length && (!float.IsFinite(errors[i]) || errors[i] > 45)))
                 continue;
-            Point2f a = _previousFeatures[i], b = nextPoints[i];
+            Point2f b = new(nextPointValues[i * 2], nextPointValues[i * 2 + 1]);
             if (!float.IsFinite(b.X) || !float.IsFinite(b.Y) ||
-                b.X < 0 || b.Y < 0 || b.X >= gray.Width || b.Y >= gray.Height)
+                b.X < 0 || b.Y < roadTop || b.X >= gray.Width || b.Y >= gray.Height)
                 continue;
-            from.Add(a);
+            from.Add(_previousFeatures[i]);
             to.Add(b);
         }
 
-        var estimate = EstimateSimilarity(from, to, gray.Width, gray.Height);
-        // Keep the last trusted background keyframe when tracking is lost or the
-        // apparent motion is outside the safe envelope. Replacing it with an
-        // unverified frame makes a temporary pan permanent and prevents reacquisition
-        // when the camera returns to the original view.
+        var estimate = EstimateRoadPlaneHomography(from, to, gray.Width, gray.Height, roadTop);
+        // Advance the trusted road-plane keyframe only after a validated transform.
+        // On failure the previous anchor remains available for a later reacquisition.
         if (estimate.Applied)
             ReplacePrevious(gray, currentFeatures);
         return estimate;
     }
 
-    private static TrafficCameraMotionEstimate EstimateSimilarity(
-        IReadOnlyList<Point2f> from, IReadOnlyList<Point2f> to, int width, int height)
+    private static TrafficCameraMotionEstimate EstimateRoadPlaneHomography(
+        IReadOnlyList<Point2f> from, IReadOnlyList<Point2f> to,
+        int width, int height, int roadTop)
     {
         int count = Math.Min(from.Count, to.Count);
-        if (count < 12)
-            return new TrafficCameraMotionEstimate(TrafficAffineTransform.Identity, false, count, 0, 0, 0, "NOT_ENOUGH_BACKGROUND_FEATURES");
+        if (count < 16)
+            return new TrafficCameraMotionEstimate(TrafficProjectiveTransform.Identity, false,
+                count, 0, 0, 0, "NOT_ENOUGH_ROAD_PLANE_FEATURES");
 
-        double bestA = 1, bestB = 0, bestTx = 0, bestTy = 0;
-        int bestInliers = 0;
-        var inlierIndices = new List<int>();
-        int samples = Math.Min(160, count * (count - 1) / 2);
-        for (int sample = 0; sample < samples; sample++)
+        using var source = Mat.FromArray(from.ToArray());
+        using var destination = Mat.FromArray(to.ToArray());
+        using var homography = Cv2.FindHomography(source, destination, HomographyMethods.Ransac, 3.0);
+        if (homography.Empty() || homography.Rows != 3 || homography.Cols != 3)
+            return new TrafficCameraMotionEstimate(TrafficProjectiveTransform.Identity, false,
+                count, 0, 0, 0, "ROAD_PLANE_HOMOGRAPHY_NOT_FOUND");
+
+        var transform = new TrafficProjectiveTransform(
+            homography.At<double>(0, 0), homography.At<double>(0, 1), homography.At<double>(0, 2),
+            homography.At<double>(1, 0), homography.At<double>(1, 1), homography.At<double>(1, 2),
+            homography.At<double>(2, 0), homography.At<double>(2, 1), homography.At<double>(2, 2));
+        if (!transform.IsFinite)
+            return new TrafficCameraMotionEstimate(TrafficProjectiveTransform.Identity, false,
+                count, 0, 0, 0, "ROAD_PLANE_HOMOGRAPHY_NON_FINITE");
+
+        int inliers = 0;
+        var coveredCells = new HashSet<int>();
+        for (int i = 0; i < count; i++)
         {
-            int i = (sample * 37 + 3) % count;
-            int j = (sample * 97 + 17) % count;
-            if (i == j) j = (j + 1) % count;
-            double dx = from[j].X - from[i].X;
-            double dy = from[j].Y - from[i].Y;
-            double denominator = dx * dx + dy * dy;
-            if (denominator < 25) continue;
-            double ux = to[j].X - to[i].X;
-            double uy = to[j].Y - to[i].Y;
-            double a = (dx * ux + dy * uy) / denominator;
-            double b = (dx * uy - dy * ux) / denominator;
-            double tx = to[i].X - (a * from[i].X - b * from[i].Y);
-            double ty = to[i].Y - (b * from[i].X + a * from[i].Y);
-            var candidate = new List<int>();
-            for (int k = 0; k < count; k++)
-            {
-                double px = a * from[k].X - b * from[k].Y + tx;
-                double py = b * from[k].X + a * from[k].Y + ty;
-                double residual = Math.Sqrt(Math.Pow(px - to[k].X, 2) + Math.Pow(py - to[k].Y, 2));
-                if (residual <= 3.5) candidate.Add(k);
-            }
-            if (candidate.Count > bestInliers)
-            {
-                bestInliers = candidate.Count;
-                bestA = a; bestB = b; bestTx = tx; bestTy = ty;
-                inlierIndices = candidate;
-            }
+            var projected = transform.Apply(from[i].X, from[i].Y);
+            double error = Math.Sqrt(Math.Pow(projected.X - to[i].X, 2) + Math.Pow(projected.Y - to[i].Y, 2));
+            if (!double.IsFinite(error) || error > 3.5) continue;
+            inliers++;
+            int column = Math.Clamp((int)(from[i].X / Math.Max(1.0, width) * 3), 0, 2);
+            int row = Math.Clamp((int)((from[i].Y - roadTop) / Math.Max(1.0, height - roadTop) * 2), 0, 1);
+            coveredCells.Add(row * 3 + column);
         }
 
-        if (bestInliers < 12 || bestInliers / (double)count < 0.45 ||
-            !TryFitSimilarity(from, to, inlierIndices, out bestA, out bestB, out bestTx, out bestTy))
-            return new TrafficCameraMotionEstimate(TrafficAffineTransform.Identity, false, count,
-                bestInliers, 0, 0, "BACKGROUND_MOTION_NOT_CONFIDENT");
+        if (inliers < 16 || inliers / (double)count < 0.50 || coveredCells.Count < 3)
+            return new TrafficCameraMotionEstimate(TrafficProjectiveTransform.Identity, false,
+                count, inliers, 0, 0, "ROAD_PLANE_INLIERS_NOT_DISTRIBUTED");
 
-        double scale = Math.Sqrt(bestA * bestA + bestB * bestB);
-        double rotation = Math.Atan2(bestB, bestA) * 180.0 / Math.PI;
-        double translation = Math.Sqrt(bestTx * bestTx + bestTy * bestTy);
-        if (!double.IsFinite(scale) || scale < 0.88 || scale > 1.12 ||
-            Math.Abs(rotation) > 12 || translation > Math.Max(width, height) * 0.12)
-            return new TrafficCameraMotionEstimate(TrafficAffineTransform.Identity, false, count,
-                bestInliers, translation, rotation, "CAMERA_MOTION_OUTSIDE_SAFE_LIMITS");
-
-        var transform = new TrafficAffineTransform(bestA, -bestB, bestTx, bestB, bestA, bestTy);
-        return new TrafficCameraMotionEstimate(transform, true, count, bestInliers,
-            translation, rotation, "BACKGROUND_TRACKED");
-    }
-
-    private static bool TryFitSimilarity(IReadOnlyList<Point2f> from, IReadOnlyList<Point2f> to,
-        IReadOnlyList<int> indices, out double a, out double b, out double tx, out double ty)
-    {
-        a = 1; b = tx = ty = 0;
-        if (indices.Count < 6) return false;
-        double[,] normal = new double[4, 4];
-        double[] rhs = new double[4];
-        foreach (int i in indices)
+        // A valid plane transform must map the observed road ROI continuously: no
+        // horizon singularity through the ROI, no reflection, and no explosive scale.
+        var roi = new[]
         {
-            double x = from[i].X, y = from[i].Y, u = to[i].X, v = to[i].Y;
-            Accumulate(new[] { x, -y, 1.0, 0.0 }, u);
-            Accumulate(new[] { y, x, 0.0, 1.0 }, v);
-        }
-        var solution = Solve(normal, rhs);
-        if (solution == null) return false;
-        a = solution[0]; b = solution[1]; tx = solution[2]; ty = solution[3];
-        return double.IsFinite(a) && double.IsFinite(b) && double.IsFinite(tx) && double.IsFinite(ty);
+            transform.Apply(0, roadTop), transform.Apply(width - 1, roadTop),
+            transform.Apply(width - 1, height - 1), transform.Apply(0, height - 1)
+        };
+        if (roi.Any(p => !double.IsFinite(p.X) || !double.IsFinite(p.Y) ||
+                         p.X < -width * 0.75 || p.X > width * 1.75 ||
+                         p.Y < -height * 0.75 || p.Y > height * 1.75))
+            return new TrafficCameraMotionEstimate(TrafficProjectiveTransform.Identity, false,
+                count, inliers, 0, 0, "ROAD_PLANE_PROJECTION_OUT_OF_RANGE");
 
-        void Accumulate(double[] row, double value)
-        {
-            for (int r = 0; r < 4; r++)
-            {
-                rhs[r] += row[r] * value;
-                for (int c = 0; c < 4; c++) normal[r, c] += row[r] * row[c];
-            }
-        }
-    }
+        double area = 0;
+        for (int i = 0; i < roi.Length; i++)
+            area += roi[i].X * roi[(i + 1) % roi.Length].Y - roi[(i + 1) % roi.Length].X * roi[i].Y;
+        if (!double.IsFinite(area) || Math.Abs(area) < width * (height - roadTop) * 0.12)
+            return new TrafficCameraMotionEstimate(TrafficProjectiveTransform.Identity, false,
+                count, inliers, 0, 0, "ROAD_PLANE_PROJECTION_DEGENERATE");
 
-    private static double[]? Solve(double[,] matrix, double[] vector)
-    {
-        int n = vector.Length;
-        var a = (double[,])matrix.Clone();
-        var b = (double[])vector.Clone();
-        for (int col = 0; col < n; col++)
-        {
-            int pivot = col;
-            for (int row = col + 1; row < n; row++)
-                if (Math.Abs(a[row, col]) > Math.Abs(a[pivot, col])) pivot = row;
-            if (Math.Abs(a[pivot, col]) < 1e-10) return null;
-            if (pivot != col)
-            {
-                for (int c = col; c < n; c++) (a[col, c], a[pivot, c]) = (a[pivot, c], a[col, c]);
-                (b[col], b[pivot]) = (b[pivot], b[col]);
-            }
-            double divisor = a[col, col];
-            for (int c = col; c < n; c++) a[col, c] /= divisor;
-            b[col] /= divisor;
-            for (int row = 0; row < n; row++)
-            {
-                if (row == col) continue;
-                double factor = a[row, col];
-                for (int c = col; c < n; c++) a[row, c] -= factor * a[col, c];
-                b[row] -= factor * b[col];
-            }
-        }
-        return b;
+        var centerBefore = transform.Apply(width * 0.5, (roadTop + height) * 0.5);
+        var centerAfter = transform.Apply(width * 0.5 + 1, (roadTop + height) * 0.5);
+        double rotation = Math.Atan2(centerAfter.Y - centerBefore.Y,
+            centerAfter.X - centerBefore.X) * 180.0 / Math.PI;
+        double translation = Math.Sqrt(Math.Pow(centerBefore.X - width * 0.5, 2) +
+            Math.Pow(centerBefore.Y - (roadTop + height) * 0.5, 2));
+        return new TrafficCameraMotionEstimate(transform, true, count, inliers,
+            translation, rotation, "ROAD_PLANE_HOMOGRAPHY_TRACKED");
     }
 
     private void ReplacePrevious(Mat gray, Point2f[] features)
@@ -241,14 +195,44 @@ public sealed class TrafficCameraMotionStabilizer : IDisposable
     }
 }
 
+}
+
+public readonly record struct TrafficProjectiveTransform(
+    double M00, double M01, double M02,
+    double M10, double M11, double M12,
+    double M20, double M21, double M22)
+{
+    public static TrafficProjectiveTransform Identity => new(1, 0, 0, 0, 1, 0, 0, 0, 1);
+    public bool IsFinite => double.IsFinite(M00) && double.IsFinite(M01) && double.IsFinite(M02) &&
+        double.IsFinite(M10) && double.IsFinite(M11) && double.IsFinite(M12) &&
+        double.IsFinite(M20) && double.IsFinite(M21) && double.IsFinite(M22);
+
+    public (double X, double Y) Apply(double x, double y)
+    {
+        double denominator = M20 * x + M21 * y + M22;
+        if (!double.IsFinite(denominator) || Math.Abs(denominator) < 1e-9)
+            return (double.NaN, double.NaN);
+        return ((M00 * x + M01 * y + M02) / denominator,
+            (M10 * x + M11 * y + M12) / denominator);
+    }
+
+    public TrafficGate Apply(TrafficGate gate)
+    {
+        var a = Apply(gate.X1, gate.Y1);
+        var b = Apply(gate.X2, gate.Y2);
+        return new TrafficGate(a.X, a.Y, b.X, b.Y);
+    }
+
+    public static implicit operator TrafficProjectiveTransform(TrafficAffineTransform value) =>
+        new(value.M00, value.M01, value.M02, value.M10, value.M11, value.M12, 0, 0, 1);
+}
+
 public readonly record struct TrafficAffineTransform(double M00, double M01, double M02,
     double M10, double M11, double M12)
 {
     public static TrafficAffineTransform Identity => new(1, 0, 0, 0, 1, 0);
-
     public (double X, double Y) Apply(double x, double y) =>
         (M00 * x + M01 * y + M02, M10 * x + M11 * y + M12);
-
     public TrafficGate Apply(TrafficGate gate)
     {
         var a = Apply(gate.X1, gate.Y1);
@@ -257,6 +241,6 @@ public readonly record struct TrafficAffineTransform(double M00, double M01, dou
     }
 }
 
-public sealed record TrafficCameraMotionEstimate(TrafficAffineTransform Transform,
+public sealed record TrafficCameraMotionEstimate(TrafficProjectiveTransform Transform,
     bool Applied, int TrackedFeatures, int InlierFeatures, double TranslationPixels,
     double RotationDegrees, string Status);
