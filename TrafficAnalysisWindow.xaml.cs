@@ -509,8 +509,8 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         if (selector.SelectedItem == null) selector.SelectedIndex = 0;
         layout.Children.Add(selector);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        var bind = new Button { Content = "Привязать", MinWidth = 100, Padding = new Thickness(10, 5), Margin = new Thickness(0, 0, 8, 0), IsDefault = true };
-        var cancel = new Button { Content = "Отмена", MinWidth = 90, Padding = new Thickness(10, 5), IsCancel = true };
+        var bind = new Button { Content = "Привязать", MinWidth = 100, Padding = new Thickness(10, 5, 10, 5), Margin = new Thickness(0, 0, 8, 0), IsDefault = true };
+        var cancel = new Button { Content = "Отмена", MinWidth = 90, Padding = new Thickness(10, 5, 10, 5), IsCancel = true };
         bind.Click += (_, _) => { if (selector.SelectedItem != null) dialog.DialogResult = true; };
         buttons.Children.Add(bind);
         buttons.Children.Add(cancel);
