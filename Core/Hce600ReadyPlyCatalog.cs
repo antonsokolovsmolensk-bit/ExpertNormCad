@@ -57,6 +57,27 @@ public static class Hce600ReadyPlyCatalog
             : Array.Empty<string>();
     }
 
+    /// <summary>
+    /// Resolves either an object-results root or a HCE600 processing/run directory
+    /// to the object-level results folder that owns 00_ГОТОВЫЕ_3D_PLY.
+    /// </summary>
+    public static string ResolveObjectResultsRoot(string processingOutputRoot)
+    {
+        if (string.IsNullOrWhiteSpace(processingOutputRoot))
+            throw new ArgumentException("Processing output root is required.", nameof(processingOutputRoot));
+        string fullPath = Path.GetFullPath(processingOutputRoot);
+        var directory = new DirectoryInfo(fullPath);
+        for (DirectoryInfo? current = directory; current != null; current = current.Parent)
+        {
+            if (current.Name.Equals("HCE600_Stitch_Current", StringComparison.OrdinalIgnoreCase) ||
+                current.Name.StartsWith("HCE600_Stitch_Pooled", StringComparison.OrdinalIgnoreCase))
+                return current.Parent?.FullName ?? current.FullName;
+            if (current.Name.Equals("01_РЕЗУЛЬТАТЫ", StringComparison.OrdinalIgnoreCase))
+                return current.Parent?.FullName ?? current.FullName;
+        }
+        return fullPath;
+    }
+
     public static string? TryFindObjectResultsRoot(string productPath)
     {
         if (string.IsNullOrWhiteSpace(productPath)) return null;
@@ -64,7 +85,12 @@ public static class Hce600ReadyPlyCatalog
         while (directory != null)
         {
             if (string.Equals(directory.Name, "01_РЕЗУЛЬТАТЫ", StringComparison.OrdinalIgnoreCase))
-                return directory.Parent?.FullName;
+            {
+                string? processingRoot = directory.Parent?.FullName;
+                return string.IsNullOrWhiteSpace(processingRoot)
+                    ? null
+                    : ResolveObjectResultsRoot(processingRoot);
+            }
             directory = directory.Parent;
         }
         return null;
