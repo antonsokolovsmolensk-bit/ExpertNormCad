@@ -1581,11 +1581,13 @@ Resume inspection recognizes `sparse_aligned_full` and `sparse_openmvs_filtered`
 - Удаление временной pooled database.db и sidecars разрешено только после проверки собственного scene_dense_georef.ply и QA manifest. Общая _IMAGE_TASK_GRAPH/database.db не удаляется.
 - Проверка списка блоков при запуске автообработки и по кнопке остаётся read-only. Traffic включён в тот же контрольный prerelease и проверяется тем же Windows CI.
 
-## Pooled run retention and safe cleanup — 27.12.2026
+## Pooled run preservation and safe block-database cleanup — 28.12.2026
 
-At the start of a new pooled Global Graph run, retention keeps the new active HCE600_Stitch_Pooled_GLOBAL_* directory and one previous backup. The explicitly protected Block 1 directory HCE600_Stitch_Pooled_GLOBAL_20261227_070123_044 takes precedence as that backup and is never eligible for deletion. If it is absent, the newest existing pooled-global sibling is retained. Only direct sibling directories matching the exact pooled-global prefix are candidates; source photos, base archives, the shared _IMAGE_TASK_GRAPH database, and unrelated output folders are excluded. Deletion failures are logged as warnings and do not interrupt processing.
+**There is no retention/deletion policy for pooled Global run directories.** The application must never delete, rename, move, archive-overwrite, or recursively clean any `HCE600_Stitch_Pooled_GLOBAL_*` directory. This includes the active run, older siblings, `_PROCESS_QUEUE/pooled-queue-state.v2.json`, `_GLOBAL_GRAPH_RUNS`, block workspaces, `sparse_mapper/0`, logs and outputs. A new Global run may be created only when no existing sibling contains `_PROCESS_QUEUE/pooled-queue-state.v2.json`.
 
-A block-local database.db and its -wal / -shm sidecars remain eligible for cleanup only after the block's own canonical scene_dense_georef.ply and QA catalog inspection succeed. The shared Global Graph database at _IMAGE_TASK_GRAPH/database.db is never deleted.
+When the user selects an HCE600 object folder, Resume discovery scans its sibling `<Object>_ExpertNormCAD_Results/HCE600_Stitch_Pooled_GLOBAL_*` directories and selects the newest timestamped run that contains the v2 queue manifest. Both the read-only «Проверить состояние блоков» action and «Начать автоматическую обработку» use that same run root. The saved block list/statuses are loaded before processing. Valid saved `database.db` plus `sparse_mapper/0` are reused, skipping matching and mapper.
+
+The only automatic deletion allowed for pooled storage is the temporary per-block `database.db`, `database.db-wal`, and `database.db-shm` directly inside a completed `POOLED_BLOCKS/<BlockId>` workspace. It is eligible only after that workspace's canonical `openmvs/scene_dense_georef.ply` and its QA/catalog manifest pass inspection. No parent directory or any other artifact is removed. `sparse_mapper/0`, the pooled queue manifest, `_GLOBAL_GRAPH_RUNS`, the run root and `_IMAGE_TASK_GRAPH/database.db` remain untouched. If any file is locked or the verification fails, retain the database and sidecars.
 
 ## Traffic / ПОС-АД robustness updates — 27.12.2026
 
