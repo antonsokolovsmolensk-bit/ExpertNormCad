@@ -197,7 +197,8 @@ namespace ExpertNormCAD
 
         private string? GetObjectResultsRoot()
         {
-            if (!string.IsNullOrWhiteSpace(_resumeOutputRoot)) return Path.GetFullPath(_resumeOutputRoot);
+            if (!string.IsNullOrWhiteSpace(_resumeOutputRoot))
+                return Hce600ReadyPlyCatalog.ResolveObjectResultsRoot(_resumeOutputRoot);
             if (string.IsNullOrWhiteSpace(_selectedRoot) || !Directory.Exists(_selectedRoot)) return null;
             var source = new DirectoryInfo(Path.GetFullPath(_selectedRoot));
             if (source.Parent == null) return null;
@@ -1128,7 +1129,7 @@ namespace ExpertNormCAD
                 var result = await Task.Run(() => Hce600UnifiedSceneAssembler.Assemble(
                     inventory.Ready, output, userConfirmedCommonLocalEnhMetresAndHeightReference: true,
                     progress: message => progress.Report(message)));
-                Hce600ReadyPlyCatalog.PublishMergedCloud(_resumeOutputRoot, result.OutputPath);
+                Hce600ReadyPlyCatalog.PublishMergedCloud(Hce600ReadyPlyCatalog.ResolveObjectResultsRoot(_resumeOutputRoot), result.OutputPath);
                 RefreshReadyPlyProducts();
                 TxtResumeStatus.Text = result.Message;
                 TxtInventory.AppendText("HCE600 UNIFIED SCENE RESULT" + Environment.NewLine +
