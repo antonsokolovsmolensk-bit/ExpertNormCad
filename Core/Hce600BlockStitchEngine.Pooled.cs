@@ -557,12 +557,33 @@ public static partial class Hce600BlockStitchEngine
                 .Select(NormalizeColmapName)
                 .SelectMany(x => new[] { x, Path.GetFileName(x) })
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var zoningResidualRows = rejectedResidualRows ?? Array.Empty<Hce600RtkCameraResidualRow>();
             var primaryAccuracy = (georeference.CameraAccuracy ?? Array.Empty<Hce600CameraAccuracy>())
                 .Where(camera => camera is not null &&
-                    (primaryNameSet.Contains(NormalizeColmapName(camera.ImagePath)) ||
+                    (primaryNameSet.Count == 0 ||
+                     primaryNameSet.Contains(NormalizeColmapName(camera.ImagePath)) ||
                      primaryNameSet.Contains(Path.GetFileName(NormalizeColmapName(camera.ImagePath)))))
                 .ToArray();
-            var rejectedPrimaryAccuracy = (rejectedResidualRows ?? Array.Empty<Hce600RtkCameraResidualRow>())
+            // The direct C# Sim3 result can carry its per-camera residual report separately
+            // while CameraAccuracy is absent. Rehydrate PASS/WARN camera centres from that
+            // report so a valid georeferenced dense cloud still reaches WORKING.
+            if (primaryAccuracy.Length == 0 && zoningResidualRows.Count > 0)
+            {
+                primaryAccuracy = zoningResidualRows
+                    .Where(row => row is not null &&
+                        (row.Status == "PASS" || row.Status == "WARN") &&
+                        row.CameraX.HasValue && row.CameraY.HasValue && row.CameraZ.HasValue &&
+                        (primaryNameSet.Count == 0 ||
+                         primaryNameSet.Contains(NormalizeColmapName(row.ImageName)) ||
+                         primaryNameSet.Contains(Path.GetFileName(NormalizeColmapName(row.ImageName)))))
+                    .Select(row => new Hce600CameraAccuracy(row.ImageName,
+                        row.CameraX!.Value, row.CameraY!.Value, row.CameraZ!.Value,
+                        row.PlanResidualMeters ?? double.MaxValue,
+                        row.HeightResidualMeters ?? double.MaxValue,
+                        true, row.Status == "WARN", true))
+                    .ToArray();
+            }
+            var rejectedPrimaryAccuracy = zoningResidualRows
                 .Where(row => row is not null && row.Status == "REJECT" && row.CameraX.HasValue && row.CameraY.HasValue &&
                     row.CameraZ.HasValue &&
                     (primaryNameSet.Contains(NormalizeColmapName(row.ImageName)) ||
