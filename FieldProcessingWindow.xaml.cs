@@ -1031,6 +1031,7 @@ namespace ExpertNormCAD
                         stageChanged: stage => Dispatcher.Invoke(() => _hce600Stages?.SetActiveStage(stage)),
                         stageSkipped: stage => Dispatcher.Invoke(() => _hce600Stages?.SkipStage(stage)),
                         stageFailed: (stage, error) => Dispatcher.Invoke(() => _hce600Stages?.FailActiveStage(stage, error))));
+                    RefreshReadyPlyProducts();
                     TxtResumeStatus.Text = "Pooled georeference-only recovery завершён для блока " + selected[0].Key + ".";
                     TxtInventory.AppendText("HCE600 POOLED GEOREFERENCE-ONLY RESULT" + Environment.NewLine +
                         pooledReport + Environment.NewLine);
@@ -1221,6 +1222,7 @@ namespace ExpertNormCAD
                         stageChanged: stage => Dispatcher.Invoke(() => _hce600Stages?.SetActiveStage(stage)),
                         stageSkipped: stage => Dispatcher.Invoke(() => _hce600Stages?.SkipStage(stage)),
                         stageFailed: (stage, error) => Dispatcher.Invoke(() => _hce600Stages?.FailActiveStage(stage, error))));
+                    RefreshReadyPlyProducts();
                     TxtResumeStatus.Text = "Pooled выбранные блоки обработаны; проверка и отчёт завершены.";
                     TxtInventory.AppendText("HCE600 POOLED SELECTED-BLOCK RUN" + Environment.NewLine +
                         pooledReport + Environment.NewLine);
@@ -1746,6 +1748,7 @@ namespace ExpertNormCAD
                     stageChanged: stage => Dispatcher.Invoke(() => _hce600Stages?.SetActiveStage(stage)),
                     stageSkipped: stage => Dispatcher.Invoke(() => _hce600Stages?.SkipStage(stage)),
                     stageFailed: (stage, error) => Dispatcher.Invoke(() => _hce600Stages?.FailActiveStage(stage, error))), CancellationToken.None);
+                RefreshReadyPlyProducts();
                 TxtInventory.Text = report;
                 AppendGroundPointDiscovery(fullRoot);
                 bool stoppedAtBoundary = report.Contains("ОЧЕРЕДЬ ОСТАНОВЛЕНА ПО ЗАПРОСУ ВЛАДЕЛЬЦА", StringComparison.Ordinal);
