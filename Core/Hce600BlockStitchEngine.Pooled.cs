@@ -1485,8 +1485,8 @@ public static partial class Hce600BlockStitchEngine
                 {
                     // No RTK camera outliers were excluded: apply the exact COLMAP Sim3 to
                     // the preserved local dense cloud instead of running PatchMatch twice.
-                    Hce600ColmapGeoreference.TransformPlyWithColmapSim3(
-                        localDensePlyPath, georeferencedPly, pooledSim3TransformPath);
+                    Hce600RansacSim3.TransformDensePly(
+                        localDensePlyPath, georeferencedPly, sim3Fit);
                     finalDensePlyPath = georeferencedPly;
                     report.Add("  Dense Sim3: local scene_dense.ply transformed with C# RANSAC Sim3; no RTK cameras required exclusion.");
                 }
