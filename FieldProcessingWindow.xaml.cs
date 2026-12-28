@@ -890,17 +890,24 @@ namespace ExpertNormCAD
         private void UpdateResumeBlockSelection()
         {
             if (BtnRunSelectedResumeBlocks == null) return;
-            int selected = _resumeQueue?.Blocks.Count(x => x.Selected) ?? 0;
+            var checkedBlocks = _resumeQueue?.Blocks.Where(x => x.Selected).ToArray() ?? Array.Empty<Hce600QueueBlockState>();
+            var rowBlock = LstResumeBlocks.SelectedItem as Hce600QueueBlockState;
+            var effectiveSelection = checkedBlocks.Length > 0
+                ? checkedBlocks
+                : rowBlock is null ? Array.Empty<Hce600QueueBlockState>() : new[] { rowBlock };
             bool ready = !_isAnalyzing && (_resumeIsPooled || _resumeInspection != null) &&
                 !string.IsNullOrWhiteSpace(_resumeOutputRoot);
-            BtnRunSelectedResumeBlocks.IsEnabled = ready && selected > 0;
-            BtnGeoreferenceExistingDenseBlock.IsEnabled = ready && !_resumeIsPooled && selected == 1;
+            BtnRunSelectedResumeBlocks.IsEnabled = ready && effectiveSelection.Length > 0;
+            var georeferenceTarget = checkedBlocks.Length == 1 ? checkedBlocks[0] :
+                checkedBlocks.Length == 0 ? rowBlock : null;
+            BtnGeoreferenceExistingDenseBlock.IsEnabled = ready && georeferenceTarget != null &&
+                (!_resumeIsPooled || georeferenceTarget.CanGeoreferenceExistingDense);
             BtnAssembleHce600UnifiedScene.IsEnabled = ready && !_resumeIsPooled && (_resumeQueue?.Blocks.Count ?? 0) >= 2;
             if (_resumeQueue != null)
             {
-                TxtResumeStatus.Text = selected == 0
-                    ? "Отметьте от 1 до всех блоков. Пакетный запуск идёт последовательно; готовые геопривязанные результаты пропускаются только после Resume Guard."
-                    : $"Отмечено блоков: {selected} из {_resumeQueue.Blocks.Count}. Обработка будет строго последовательной.";
+                TxtResumeStatus.Text = effectiveSelection.Length == 0
+                    ? "Отметьте блок флажком или выберите строку. Пакетный запуск идёт последовательно; готовые геопривязанные результаты пропускаются только после Resume Guard."
+                    : $"Выбрано блоков: {effectiveSelection.Length} из {_resumeQueue.Blocks.Count}. Обработка будет строго последовательной.";
                 var detailBlock = LstResumeBlocks.SelectedItem as Hce600QueueBlockState ??
                     _resumeQueue.Blocks.FirstOrDefault(x => x.Selected);
                 if (TxtPooledBlockDetails != null && _resumeIsPooled && detailBlock != null)
@@ -936,13 +943,18 @@ namespace ExpertNormCAD
 
         private async void BtnGeoreferenceExistingDenseBlock_Click(object sender, RoutedEventArgs e)
         {
-            if (_isAnalyzing || _resumeInspection == null || _resumeQueue == null ||
+            if (_isAnalyzing || (!_resumeIsPooled && _resumeInspection == null) || _resumeQueue == null ||
                 string.IsNullOrWhiteSpace(_resumeOutputRoot)) return;
             var selected = _resumeQueue.Blocks.Where(x => x.Selected).ToArray();
+            if (selected.Length == 0 && LstResumeBlocks.SelectedItem is Hce600QueueBlockState rowSelection)
+                selected = new[] { rowSelection };
             if (selected.Length != 1) return;
-            string prompt = $"Для блока {selected[0].Key} будет выполнена только геопривязка уже существующего openmvs\\scene_dense.ply. " +
-                "COLMAP Matching/Mapper и OpenMVS повторно запускаться не будут. Исходный dense PLY и SQLite-базы останутся без изменений; " +
-                "новый scene_dense_georef.ply и QA manifest будут записаны отдельно. Продолжить?";
+            if (_resumeIsPooled && !selected[0].CanGeoreferenceExistingDense) return;
+            string prompt = _resumeIsPooled
+                ? $"Для pooled-блока {selected[0].Key} будет выполнена геопривязка сохранённого PLY-кандидата (openmvs_local\\scene_dense.ply, ANCHOR_CANDIDATE или OVERVIEW). Будут повторно использованы существующие database.db и sparse_mapper/0; Matching/Mapper и OpenMVS Densify не запускаются, если их готовые артефакты доступны. Исходные PLY и базы не перезаписываются. Продолжить?"
+                : $"Для блока {selected[0].Key} будет выполнена только геопривязка уже существующего openmvs\\scene_dense.ply. " +
+                  "COLMAP Matching/Mapper и OpenMVS повторно запускаться не будут. Исходный dense PLY и SQLite-базы останутся без изменений; " +
+                  "новый scene_dense_georef.ply и QA manifest будут записаны отдельно. Продолжить?";
             if (MessageBox.Show(this, prompt, "Геопривязка готового облака",
                     MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
                 return;
@@ -961,19 +973,45 @@ namespace ExpertNormCAD
                     TxtInventory.AppendText(message + Environment.NewLine);
                     TxtInventory.ScrollToEnd();
                 });
-                var result = await Task.Run(() => Hce600SelectedBlockRunner.GeoreferenceExistingDenseBlock(
-                    _resumeInspection, _resumeQueue, selected[0].Key, _resumeOutputRoot, progress));
-                TxtResumeStatus.Text = result.Success
-                    ? "Геопривязка готового облака подтверждена: " + result.Message
-                    : "Геопривязка не принята; исходное плотное облако сохранено: " + result.Message;
-                TxtInventory.AppendText("HCE600 GEOREFERENCE-ONLY RESULT" + Environment.NewLine +
-                    $"Workspace: {result.Workspace}" + Environment.NewLine +
-                    $"Source dense PLY: {result.DensePly}" + Environment.NewLine +
-                    $"Georeferenced PLY: {result.GeoreferencedPly}" + Environment.NewLine +
-                    $"QA manifest: {result.ManifestPath}" + Environment.NewLine +
-                    $"Vertices: {result.VertexCount:N0}" + Environment.NewLine +
-                    $"Status: {result.Success}" + Environment.NewLine + result.Message + Environment.NewLine);
-                TxtInventory.ScrollToEnd();
+                if (_resumeIsPooled)
+                {
+                    string sourceRoot = _selectedRoot ??
+                        throw new InvalidOperationException("Не выбрана исходная папка ImageTask для pooled georeference recovery.");
+                    bool balancedMode = AppSettingsManager.Current.Hce600BalancedModeEnabled;
+                    int threads = Math.Max(1, Math.Min(balancedMode ? 8 : 6, Environment.ProcessorCount));
+                    string pooledReport = await Task.Run(() => Hce600BlockStitchEngine.RunAsync(
+                        sourceRoot, _resumeOutputRoot, blockSize: 200, overlap: 30,
+                        matcherOverlap: 4, maxFeatures: 2500, threads: threads,
+                        token: CancellationToken.None, progress: progress, resumeOnly: true, pooledMode: true,
+                        pooledOptions: new Hce600PooledBlockPlanner.Options(
+                            TargetBlockSize: 475, OverlapFraction: 0.25, HeightLayerMeters: 3.0),
+                        denseResolutionLevel: AppSettingsManager.Current.Hce600DenseResolutionLevel,
+                        useSpatialSequenceMatching: AppSettingsManager.Current.Hce600UseSpatialSequenceMatching,
+                        selectedPooledBlockKeys: new[] { selected[0].Key },
+                        stageChanged: stage => Dispatcher.Invoke(() => _hce600Stages?.SetActiveStage(stage)),
+                        stageSkipped: stage => Dispatcher.Invoke(() => _hce600Stages?.SkipStage(stage)),
+                        stageFailed: (stage, error) => Dispatcher.Invoke(() => _hce600Stages?.FailActiveStage(stage, error))));
+                    TxtResumeStatus.Text = "Pooled georeference-only recovery завершён для блока " + selected[0].Key + ".";
+                    TxtInventory.AppendText("HCE600 POOLED GEOREFERENCE-ONLY RESULT" + Environment.NewLine +
+                        pooledReport + Environment.NewLine);
+                    TxtInventory.ScrollToEnd();
+                }
+                else
+                {
+                    var result = await Task.Run(() => Hce600SelectedBlockRunner.GeoreferenceExistingDenseBlock(
+                        _resumeInspection!, _resumeQueue, selected[0].Key, _resumeOutputRoot, progress));
+                    TxtResumeStatus.Text = result.Success
+                        ? "Геопривязка готового облака подтверждена: " + result.Message
+                        : "Геопривязка не принята; исходное плотное облако сохранено: " + result.Message;
+                    TxtInventory.AppendText("HCE600 GEOREFERENCE-ONLY RESULT" + Environment.NewLine +
+                        $"Workspace: {result.Workspace}" + Environment.NewLine +
+                        $"Source dense PLY: {result.DensePly}" + Environment.NewLine +
+                        $"Georeferenced PLY: {result.GeoreferencedPly}" + Environment.NewLine +
+                        $"QA manifest: {result.ManifestPath}" + Environment.NewLine +
+                        $"Vertices: {result.VertexCount:N0}" + Environment.NewLine +
+                        $"Status: {result.Success}" + Environment.NewLine + result.Message + Environment.NewLine);
+                    TxtInventory.ScrollToEnd();
+                }
             }
             catch (Exception ex)
             {
@@ -1083,6 +1121,8 @@ namespace ExpertNormCAD
                 string.IsNullOrWhiteSpace(_resumeOutputRoot)) return;
 
             var selected = _resumeQueue.Blocks.Where(x => x.Selected).ToArray();
+            if (selected.Length == 0 && LstResumeBlocks.SelectedItem is Hce600QueueBlockState rowSelection)
+                selected = new[] { rowSelection };
             if (selected.Length == 0) return;
             string summary = $"Будет обработано последовательно: {selected.Length} блок(ов), строго по одному. " +
                 "Готовые геопривязанные облака с пройденным QA будут пропущены. " +
