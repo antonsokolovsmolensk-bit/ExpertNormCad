@@ -2513,10 +2513,10 @@ static void TestGroundOpenMvsCpuArguments()
     bool rejected = false;
     try
     {
-        ExpertNormCAD.Engines.GroundOpenMvsCpuDenseEngine.BuildCpuDensifyArguments("scene.mvs", 3);
+        ExpertNormCAD.Engines.GroundOpenMvsCpuDenseEngine.BuildCpuDensifyArguments("scene.mvs", 9);
     }
     catch (ArgumentOutOfRangeException) { rejected = true; }
-    Require(rejected, "CPU OpenMVS argument builder must enforce the agreed maximum of two threads.");
+    Require(rejected, "OpenMVS argument builder must reject worker counts above the Balanced-mode ceiling of eight.");
 }
 
 static void TestHce600SelectedBlockRunnerArguments()
