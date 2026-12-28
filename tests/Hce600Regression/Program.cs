@@ -2739,6 +2739,10 @@ static void TestPhotogrammetryWatchdogPolicy()
     Require(ioWriteIncreased && !PhotogrammetryWatchdogPolicy.ShouldTerminate(TimeSpan.FromMinutes(15),
             TimeSpan.FromMinutes(1), true, TimeSpan.FromMinutes(20), total, activeWorkDetected: ioWriteIncreased),
         "Increasing process-tree io_write_bytes must count as active OpenMVS work.");
+    Require(PhotogrammetryWatchdogPolicy.ShouldMonitorOpenMvsActivityFile("DensifyPointCloud-123.log") &&
+            PhotogrammetryWatchdogPolicy.ShouldMonitorOpenMvsActivityFile("depth0001.dmap") &&
+            !PhotogrammetryWatchdogPolicy.ShouldMonitorOpenMvsActivityFile(Path.Combine("logs", "densify-point-cloud.log")),
+        "OpenMVS activity monitoring must include native depth maps/logs but exclude the supervisor's own periodic diagnostic log.");
 
     Require(PhotogrammetryWatchdogPolicy.ShouldTerminate(TimeSpan.Zero,
             TimeSpan.FromMinutes(3), true, TimeSpan.FromMinutes(20), total),
