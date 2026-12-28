@@ -967,8 +967,8 @@ static void TestHce600PooledBlockDatabaseCleanup(string root)
     Directory.CreateDirectory(Path.Combine(versionedWorkspace, "openmvs"));
     string versionedPly = Hce600GeoreferencedBlockCatalog.GetPointCloudPath(versionedWorkspace);
     File.WriteAllText(versionedPly,
-        "ply\\nformat ascii 1.0\\nelement vertex 3\\nproperty double x\\nproperty double y\\nproperty double z\\nend_header\\n" +
-        "400000 4700000 100\\n400001 4700000 100\\n400000 4700001 101\\n" + new string(' ', 160),
+        "ply\nformat ascii 1.0\nelement vertex 3\nproperty double x\nproperty double y\nproperty double z\nend_header\n" +
+        "400000 4700000 100\n400001 4700000 100\n400000 4700001 101\n" + new string(' ', 160),
         new UTF8Encoding(false));
     string versionedDatabase = Path.Combine(versionedWorkspace, "database.db");
     File.WriteAllText(versionedDatabase, "versioned backup database", new UTF8Encoding(false));
