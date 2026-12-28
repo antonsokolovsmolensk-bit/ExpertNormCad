@@ -106,7 +106,8 @@ public static class Hce600PooledBlockProductSaver
                 "Точки отнесены к зонам камер, не прошедших индивидуальные допуски 1:500.",
                 "LOCAL_ENH_CAMERA_ZONED_OVERVIEW", georeference.InlierCameraControls,
                 georeference.RmsResidual, georeference.RmsHeightResidual);
-        Hce600ReadyPlyCatalog.PublishBlockProducts(outputRoot, number,
+        string catalogRoot = Hce600ReadyPlyCatalog.ResolveObjectResultsRoot(outputRoot);
+        Hce600ReadyPlyCatalog.PublishBlockProducts(catalogRoot, number,
             split.WorkingPoints > 0 ? split.WorkingPath : null, null, overviewProductPath);
         File.WriteAllText(Path.ChangeExtension(workingPly, ".json"),
             System.Text.Json.JsonSerializer.Serialize(new
