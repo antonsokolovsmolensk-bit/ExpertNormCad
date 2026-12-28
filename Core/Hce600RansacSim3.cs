@@ -26,8 +26,8 @@ public static class Hce600RansacSim3
     public const double InlierHeightThresholdMeters = 0.10;
     public const int MinimumInliers = 6;
 
-    private sealed record Pair(string Name, Vector3 Source, Vector3 Target);
-    private sealed record Fit(double Scale, double[,] Rotation, Vector3 Translation);
+    private sealed record Pair(string Name, D3 Source, D3 Target);
+    private sealed record Fit(double Scale, double[,] Rotation, D3 Translation);
 
     public static Hce600Sim3Fit FitFromFiles(string imagesTxt, string referencesPath)
     {
@@ -45,8 +45,8 @@ public static class Hce600RansacSim3
                 !double.TryParse(p[3], NumberStyles.Float, CultureInfo.InvariantCulture, out double h) ||
                 !double.IsFinite(e) || !double.IsFinite(n) || !double.IsFinite(h)) continue;
             if (!centers.TryGetValue(p[0], out var camera)) continue;
-            pairs.Add(new Pair(p[0], new Vector3((float)camera.X, (float)camera.Y, (float)camera.Z),
-                new Vector3((float)e, (float)n, (float)h)));
+            pairs.Add(new Pair(p[0], new D3(camera.X, camera.Y, camera.Z),
+                new D3(e, n, h)));
         }
         if (pairs.Count < MinimumInliers)
             throw new InvalidDataException($"RANSAC Sim3: valid camera/RTK pairs={pairs.Count}; minimum={MinimumInliers}.");
@@ -165,14 +165,14 @@ public static class Hce600RansacSim3
         HeightResidual(fit, pair) <= InlierHeightThresholdMeters;
     private static double PlanResidual(Fit fit, Pair pair)
     {
-        Vector3 p = Apply(fit, pair.Source);
+        D3 p = Apply(fit, pair.Source);
         return Math.Sqrt(Math.Pow(p.X - pair.Target.X, 2) + Math.Pow(p.Y - pair.Target.Y, 2));
     }
     private static double HeightResidual(Fit fit, Pair pair) =>
         Math.Abs(Apply(fit, pair.Source).Z - pair.Target.Z);
     private static double TotalSquaredResidual(Fit fit, IEnumerable<Pair> pairs) =>
         pairs.Sum(p => Math.Pow(PlanResidual(fit, p), 2) + Math.Pow(HeightResidual(fit, p), 2));
-    private static Vector3 Apply(Fit fit, Vector3 p) => new(
+    private static D3 Apply(Fit fit, D3 p) => new(
         (float)(fit.Scale * (fit.Rotation[0,0]*p.X + fit.Rotation[0,1]*p.Y + fit.Rotation[0,2]*p.Z) + fit.Translation.X),
         (float)(fit.Scale * (fit.Rotation[1,0]*p.X + fit.Rotation[1,1]*p.Y + fit.Rotation[1,2]*p.Z) + fit.Translation.Y),
         (float)(fit.Scale * (fit.Rotation[2,0]*p.X + fit.Rotation[2,1]*p.Y + fit.Rotation[2,2]*p.Z) + fit.Translation.Z));
@@ -181,12 +181,12 @@ public static class Hce600RansacSim3
     {
         fit = null!;
         if (pairs.Count < 3) return false;
-        Vector3 mx = Mean(pairs.Select(p => p.Source)), my = Mean(pairs.Select(p => p.Target));
+        D3 mx = Mean(pairs.Select(p => p.Source)), my = Mean(pairs.Select(p => p.Target));
         var covariance = new double[3,3];
         double variance = 0;
         foreach (var pair in pairs)
         {
-            Vector3 x = pair.Source - mx, y = pair.Target - my;
+            D3 x = pair.Source - mx, y = pair.Target - my;
             double[] xv = { x.X, x.Y, x.Z }, yv = { y.X, y.Y, y.Z };
             for (int r=0;r<3;r++) for(int c=0;c<3;c++) covariance[r,c] += yv[r]*xv[c];
             variance += x.LengthSquared();
@@ -219,8 +219,8 @@ public static class Hce600RansacSim3
         double sigma2=Math.Sqrt(Math.Max(0,values[order[2]]));
         double scale=(sigma0+sigma1+(det<0?-sigma2:sigma2))/variance;
         if(!double.IsFinite(scale)||scale<=0||Math.Abs(Determinant(rotation)-1)>1e-3) return false;
-        Vector3 rotated=Rotate(rotation,mx);
-        Vector3 translation=my-rotated*(float)scale;
+        D3 rotated=Rotate(rotation,mx);
+        D3 translation=my-rotated*scale;
         fit=new Fit(scale,rotation,translation);
         return true;
     }
@@ -241,11 +241,11 @@ public static class Hce600RansacSim3
                 qy=double.Parse(p[3],CultureInfo.InvariantCulture), qz=double.Parse(p[4],CultureInfo.InvariantCulture);
             double tx=double.Parse(p[5],CultureInfo.InvariantCulture),ty=double.Parse(p[6],CultureInfo.InvariantCulture),tz=double.Parse(p[7],CultureInfo.InvariantCulture);
             Quaternion q=Quaternion.Normalize(new Quaternion((float)qx,(float)qy,(float)qz,(float)qw));
-            Vector3 center=-Vector3.Transform(new Vector3((float)tx,(float)ty,(float)tz),Quaternion.Conjugate(q));
-            Vector3 moved=Apply(new Fit(fit.Scale,fit.Rotation,new Vector3((float)fit.Tx,(float)fit.Ty,(float)fit.Tz)),
+            D3 center=-D3.Transform(new D3(tx,ty,tz),Quaternion.Conjugate(q));
+            D3 moved=Apply(new Fit(fit.Scale,fit.Rotation,new D3(fit.Tx,fit.Ty,fit.Tz)),
                 center);
             Quaternion qNew=Quaternion.Normalize(q*qInv);
-            Vector3 tNew=-Vector3.Transform(moved,qNew);
+            D3 tNew=-D3.Transform(moved,qNew);
             p[1]=qNew.W.ToString("R",CultureInfo.InvariantCulture);p[2]=qNew.X.ToString("R",CultureInfo.InvariantCulture);
             p[3]=qNew.Y.ToString("R",CultureInfo.InvariantCulture);p[4]=qNew.Z.ToString("R",CultureInfo.InvariantCulture);
             p[5]=tNew.X.ToString("R",CultureInfo.InvariantCulture);p[6]=tNew.Y.ToString("R",CultureInfo.InvariantCulture);p[7]=tNew.Z.ToString("R",CultureInfo.InvariantCulture);
@@ -262,15 +262,31 @@ public static class Hce600RansacSim3
             if(line.Length==0||line.StartsWith("#",StringComparison.Ordinal)){writer.WriteLine(line);continue;}
             string[] p=line.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
             if(p.Length<8){writer.WriteLine(line);continue;}
-            Vector3 point=new(float.Parse(p[1],CultureInfo.InvariantCulture),float.Parse(p[2],CultureInfo.InvariantCulture),float.Parse(p[3],CultureInfo.InvariantCulture));
-            Vector3 moved=Apply(new Fit(fit.Scale,fit.Rotation,new Vector3((float)fit.Tx,(float)fit.Ty,(float)fit.Tz)),point);
+            D3 point=new(double.Parse(p[1],CultureInfo.InvariantCulture),double.Parse(p[2],CultureInfo.InvariantCulture),double.Parse(p[3],CultureInfo.InvariantCulture));
+            D3 moved=Apply(new Fit(fit.Scale,fit.Rotation,new D3(fit.Tx,fit.Ty,fit.Tz)),point);
             p[1]=moved.X.ToString("R",CultureInfo.InvariantCulture);p[2]=moved.Y.ToString("R",CultureInfo.InvariantCulture);p[3]=moved.Z.ToString("R",CultureInfo.InvariantCulture);
             writer.WriteLine(string.Join(" ",p));
         }
     }
 
-    private static Vector3 Mean(IEnumerable<Vector3> v){var a=v.ToArray();return new Vector3(a.Average(x=>x.X),a.Average(x=>x.Y),a.Average(x=>x.Z));}
-    private static Vector3 Rotate(double[,] r,Vector3 p)=>new((float)(r[0,0]*p.X+r[0,1]*p.Y+r[0,2]*p.Z),(float)(r[1,0]*p.X+r[1,1]*p.Y+r[1,2]*p.Z),(float)(r[2,0]*p.X+r[2,1]*p.Y+r[2,2]*p.Z));
+    private static D3 Rotate(Quaternion q,D3 v)
+    {
+        double x=q.X,y=q.Y,z=q.Z,w=q.W;
+        double xx=1-2*(y*y+z*z),xy=2*(x*y-z*w),xz=2*(x*z+y*w);
+        double yx=2*(x*y+z*w),yy=1-2*(x*x+z*z),yz=2*(y*z-x*w);
+        double zx=2*(x*z-y*w),zy=2*(y*z+x*w),zz=1-2*(x*x+y*y);
+        return new D3(xx*v.X+xy*v.Y+xz*v.Z,yx*v.X+yy*v.Y+yz*v.Z,zx*v.X+zy*v.Y+zz*v.Z);
+    }
+    private readonly record struct D3(double X,double Y,double Z)
+    {
+        public double LengthSquared=>X*X+Y*Y+Z*Z;
+        public static D3 operator +(D3 a,D3 b)=>new(a.X+b.X,a.Y+b.Y,a.Z+b.Z);
+        public static D3 operator -(D3 a,D3 b)=>new(a.X-b.X,a.Y-b.Y,a.Z-b.Z);
+        public static D3 operator -(D3 a)=>new(-a.X,-a.Y,-a.Z);
+        public static D3 operator *(D3 a,double s)=>new(a.X*s,a.Y*s,a.Z*s);
+    }
+    private static D3 Mean(IEnumerable<D3> v){var a=v.ToArray();return new D3(a.Average(x=>x.X),a.Average(x=>x.Y),a.Average(x=>x.Z));}
+    private static D3 Rotate(double[,] r,D3 p)=>new(r[0,0]*p.X+r[0,1]*p.Y+r[0,2]*p.Z,r[1,0]*p.X+r[1,1]*p.Y+r[1,2]*p.Z,r[2,0]*p.X+r[2,1]*p.Y+r[2,2]*p.Z);
     private static void Eigen(double[,] source,out double[] values,out double[,] vectors)
     {
         var a=(double[,])source.Clone();vectors=new double[,]{{1,0,0},{0,1,0},{0,0,1}};
