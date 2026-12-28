@@ -10405,7 +10405,7 @@ For GroundHce600 pooled blocks, `sparse_aligned_full` is immutable. RTK camera r
 Pooled Resume preflight is performed before expensive auto-processing: it reads the existing v2 manifest and resolves the matching `POOLED_BLOCKS` workspace, repopulating the visible block list with stable keys, Primary/Context counts and saved states. The inspection is read-only; regression coverage verifies the visible queue data and byte-for-byte manifest preservation.
 
 
-Database cleanup also scans prior versioned `<BlockId>_RUN_*` workspaces for the same block, but only removes a database when that workspace's own georeferenced PLY and QA manifest pass catalog inspection. Resume inspection recognizes both `sparse_aligned_full` and `sparse_openmvs_filtered` after block DB cleanup, and reports saved `SKIPPED*` states as `Пропущен`.
+Database cleanup is restricted to the canonical direct `POOLED_BLOCKS/<BlockId>` workspace for the completed block. Versioned `<BlockId>_RUN_*` workspaces and backups are never cleaned, even when they contain their own verified PLY. Resume inspection recognizes both `sparse_aligned_full` and `sparse_openmvs_filtered` after canonical block DB cleanup, and reports saved `SKIPPED*` states as `Пропущен`.
 
 
 ## Traffic / ПОС-АД — классификация, осность и память подтверждённых примеров (27.12.2026)
