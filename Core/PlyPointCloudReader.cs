@@ -11,7 +11,7 @@ namespace ExpertNormCAD.Core;
 /// </summary>
 public static class PlyPointCloudReader
 {
-    public const int DefaultMaximumDisplayPoints = 750_000;
+    public const int DefaultMaximumDisplayPoints = 2_000_000;
 
     public readonly record struct Vertex(double X, double Y, double Z, byte R, byte G, byte B, bool HasColor);
 

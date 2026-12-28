@@ -87,6 +87,8 @@ namespace ExpertNormCAD.Core
         [JsonIgnore]
         public string ResumeGuardLabel { get; set; } = "[ОЖИДАЕТ]";
         [JsonIgnore]
+        public bool CanGeoreferenceExistingDense { get; set; }
+        [JsonIgnore]
         public string ResumeGuardReason { get; set; } = string.Empty;
     }
 

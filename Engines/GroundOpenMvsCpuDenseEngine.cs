@@ -140,17 +140,22 @@ namespace ExpertNormCAD.Engines
                 if (balancedMode && effectiveResolutionLevel == 2)
                     onProgress?.Invoke("Balanced: DensifyPointCloud --resolution-level 2 (quarter resolution), CPU-only.");
 
-                var densify = RunStage(
-                    densifyExe,
-                    densifyArgs,
-                    outputDirectory,
-                    Path.Combine(logDirectory, "densify-point-cloud.log"),
-                    cancellationToken,
-                    diagnosticContext + "; stage=DensifyPointCloud",
-                    activityFilePath: outputDirectory);
+                int densifyAttempt = 0;
+                var densify = RunDensifyWithSingleSafeRetry(densifyArgs, scenePath, arguments =>
+                {
+                    densifyAttempt++;
+                    bool safeRetry = densifyAttempt == 2;
+                    if (safeRetry)
+                        onProgress?.Invoke("DensifyPointCloud завершился с ошибкой. Одна безопасная попытка: 1 поток, 4 views / 2 fuse; готовые depth*.dmap сохраняются.");
+                    return RunStage(densifyExe, arguments, outputDirectory,
+                        Path.Combine(logDirectory, safeRetry ? "densify-point-cloud-safe-retry.log" : "densify-point-cloud.log"),
+                        cancellationToken,
+                        diagnosticContext + "; stage=DensifyPointCloud; attempt=" + densifyAttempt.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                        activityFilePath: outputDirectory);
+                });
 
                 if (!densify.Success)
-                    return Fail("DensifyPointCloud не завершил CPU dense reconstruction: " + densify.Message,
+                    return Fail("DensifyPointCloud не завершил CPU dense reconstruction после одной безопасной повторной попытки: " + densify.Message,
                         scenePath, densePlyPath, logDirectory);
 
                 if (!File.Exists(denseMvsPath))
@@ -197,6 +202,28 @@ namespace ExpertNormCAD.Engines
             return balancedMode
                 ? Math.Clamp(logicalProcessors / 2, 1, Hce600LaptopComputePolicy.MaxBalancedOpenMvsWorkerThreads)
                 : Math.Max(1, Math.Min(Hce600LaptopComputePolicy.MaxOpenMvsWorkerThreads, logicalProcessors / 4));
+        }
+
+
+        public sealed record DensifyRetryResult(bool Success, string Message, bool Retried);
+
+        /// <summary>One conservative retry for OpenMVS internal crashes such as 0xC0000409; existing depth*.dmap files are preserved.</summary>
+        public static IReadOnlyList<string> BuildSafeDensifyRetryArguments(string scenePath) =>
+            new[] { scenePath, "--max-threads", "1", "--resolution-level", "2",
+                "--number-views", "4", "--number-views-fuse", "2" };
+
+        public static DensifyRetryResult RunDensifyWithSingleSafeRetry(
+            IReadOnlyList<string> initialArguments, string scenePath,
+            Func<IReadOnlyList<string>, (bool Success, string Message)> execute)
+        {
+            ArgumentNullException.ThrowIfNull(initialArguments);
+            ArgumentNullException.ThrowIfNull(execute);
+            var first = execute(initialArguments);
+            if (first.Success) return new DensifyRetryResult(true, first.Message, false);
+            var retry = execute(BuildSafeDensifyRetryArguments(scenePath));
+            return new DensifyRetryResult(retry.Success,
+                "Первый запуск: " + first.Message + Environment.NewLine +
+                "Безопасная повторная попытка: " + retry.Message, true);
         }
 
         public static int CountOpenMvsDepthMaps(string openMvsWorkspace)

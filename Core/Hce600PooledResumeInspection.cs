@@ -37,9 +37,11 @@ public static class Hce600PooledResumeInspection
         var manifest = Hce600PooledManifestStore.Load(root);
         var queue = new Hce600QueueState();
         int colmapReady = 0, openMvsReady = 0, denseReady = 0, georefReady = 0;
+        int blockNumber = 0;
 
         foreach (var block in manifest.Blocks)
         {
+            blockNumber++;
             string id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(block.Key)))[..16];
             // Resume workspaces may be versioned as <blockId>_RUN_<timestamp>; use the same
             // resolver as the execution engine so inspection sees the latest preserved run.
@@ -52,6 +54,13 @@ public static class Hce600PooledResumeInspection
             string denseImages = Path.Combine(workspace, "colmap_dense", "images");
             string scene = Path.Combine(workspace, "openmvs", "scene.mvs");
             string densePly = Path.Combine(workspace, "openmvs", "scene_dense.ply");
+            string localScene = Path.Combine(workspace, "openmvs_local", "scene.mvs");
+            string localDensePly = Path.Combine(workspace, "openmvs_local", "scene_dense.ply");
+            string resultsRoot = Path.Combine(root, "01_РЕЗУЛЬТАТЫ", "POOLED");
+            string anchorCandidatePly = Path.Combine(resultsRoot, "ANCHOR_CANDIDATE",
+                "block_" + blockNumber.ToString("D4", System.Globalization.CultureInfo.InvariantCulture) + "_ANCHOR_CANDIDATE.ply");
+            string overviewCandidatePly = Path.Combine(resultsRoot, "OVERVIEW",
+                "block_" + blockNumber.ToString("D4", System.Globalization.CultureInfo.InvariantCulture) + "_OVERVIEW_ONLY_ТОЛЬКО_ДЛЯ_ОБЗОРНОСТИ.ply");
             var georef = Hce600GeoreferencedBlockCatalog.Inspect(workspace, block.Key);
 
             bool hasDatabase = File.Exists(database) && new FileInfo(database).Length > 0;
@@ -63,8 +72,15 @@ public static class Hce600PooledResumeInspection
             bool hasFilteredSparse = HasSparseModel(filteredSparse);
             bool hasSparseText = File.Exists(sparseTxt) && new FileInfo(sparseTxt).Length > 0;
             bool hasColmapDense = Directory.Exists(denseImages) && Directory.EnumerateFiles(denseImages).Any();
-            bool hasScene = File.Exists(scene) && new FileInfo(scene).Length > 0;
-            bool hasDense = File.Exists(densePly) && new FileInfo(densePly).Length >= 128;
+            bool hasScene = (File.Exists(scene) && new FileInfo(scene).Length > 0) ||
+                (File.Exists(localScene) && new FileInfo(localScene).Length > 0);
+            bool hasOpenMvsDense = File.Exists(densePly) && new FileInfo(densePly).Length >= 128;
+            bool hasLocalDense = File.Exists(localDensePly) && new FileInfo(localDensePly).Length >= 128;
+            bool hasAnchorCandidate = File.Exists(anchorCandidatePly) && new FileInfo(anchorCandidatePly).Length >= 128;
+            bool hasOverviewCandidate = File.Exists(overviewCandidatePly) && new FileInfo(overviewCandidatePly).Length >= 128;
+            bool hasDense = hasOpenMvsDense || hasLocalDense || hasAnchorCandidate || hasOverviewCandidate;
+            string denseSource = hasOpenMvsDense ? densePly : hasLocalDense ? localDensePly :
+                hasAnchorCandidate ? anchorCandidatePly : hasOverviewCandidate ? overviewCandidatePly : "нет";
 
             if (hasDatabase || hasSparse || hasAlignedFull || hasFilteredSparse || hasSparseText || hasColmapDense) colmapReady++;
             if (hasScene) openMvsReady++;
@@ -92,12 +108,12 @@ public static class Hce600PooledResumeInspection
             string outputs = $"database.db={(hasDatabase ? database : "нет")}; sparse={sparseOutput}; " +
                 $"sparse_aligned_full={(hasAlignedFull ? alignedFull : "нет")}; sparse_openmvs_filtered={(hasFilteredSparse ? filteredSparse : "нет")}; " +
                 $"undistorted={(hasColmapDense ? denseImages : "нет")}; scene.mvs={(hasScene ? scene : "нет")}; " +
-                $"dense.ply={(hasDense ? densePly : "нет")}; georef QA={(georef.IsReady ? "PASS" : "нет")}";
+                $"dense.ply={denseSource}; georef QA={(georef.IsReady ? "PASS" : "нет")}";
             string planner = $"Ярус H={block.HeightLayer}; yaw sector={block.YawSector}; cell E/N={block.CellE}/{block.CellN}; " +
                 $"CoordinateContext={block.CoordinateContext}; bridge/context-only={(block.IsBridge ? "да" : "нет")}.";
             string status = displayStatus + " " + detail + outputs + (georef.IsReady ? $" Вершин: {georef.VertexCount:N0}." : " " + georef.Reason);
-            if (needsReview && hasDense)
-                status += " DENSE ГОТОВ — ДОПРИВЯЗКА: существующее плотное облако сохранено; требуется проверка/геопривязка.";
+            if (hasDense && !georef.IsReady)
+                status += " ГОТОВЫЙ PLY ДОСТУПЕН ДЛЯ ДОПРИВЯЗКИ: " + denseSource + "; допускается RANSAC Sim3 без повторного COLMAP/OpenMVS.";
             var item = new Hce600QueueBlockState
             {
                 Key = block.Key,
@@ -117,6 +133,7 @@ public static class Hce600PooledResumeInspection
                 ContextFrameKeys = string.Join(Environment.NewLine, block.Context),
                 ImagePaths = block.Primary.Concat(block.Context).ToList(),
                 ResumeGuardLabel = resumeLabel,
+                CanGeoreferenceExistingDense = !georef.IsReady && hasDense,
                 ResumeGuardReason = status + Environment.NewLine + planner + Environment.NewLine +
                     "Workspace: " + workspace + Environment.NewLine +
                     "Выходы: " + outputs + Environment.NewLine +

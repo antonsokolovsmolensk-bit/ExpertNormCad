@@ -748,12 +748,12 @@ public static partial class Hce600BlockStitchEngine
                 // Keep a saved block DB when it still contains the complete image/SIFT inventory.
                 // Replacing it with a fresh Global Graph snapshot would discard exhaustive raw
                 // matches already computed by matches_importer before an interrupted/failed block.
-                if (hasReusableBlockDatabase && hasReusableMapperModel && !hasDenseArtifact && !hasOpenMvsScene)
+                if (CanResumeFromSavedMapper(hasReusableBlockDatabase, hasReusableMapperModel, hasDenseArtifact))
                 {
                     reuseExistingBlockDatabase = true;
                     reuseSavedSparseMapper = true;
-                    report.Add("  Resume: valid database.db and sparse_mapper/0 found; matching and mapper are skipped. Continue directly with model_aligner (Sim3), RTK QA/filtering and OpenMVS.");
-                    progress?.Report($"POOLED {blockNumber}: reusable sparse_mapper/0 and block database found; skipping matching and mapper."); 
+                    report.Add("  Resume: valid database.db and sparse_mapper/0 found; matching and mapper are skipped even when an OpenMVS scene.mvs from the failed dense attempt exists.");
+                    progress?.Report("POOLED " + blockNumber + ": reusable sparse_mapper/0 and block database found; skipping matching and mapper.");
                 }
                 else if (hasReusableBlockDatabase && !hasDenseArtifact && !hasSparseModel && !hasOpenMvsScene)
                 {
@@ -1244,6 +1244,7 @@ public static partial class Hce600BlockStitchEngine
                 string localDensePlyPath = Path.Combine(workspace, "openmvs_local", "scene_dense.ply");
                 string pooledSim3TransformPath = Path.Combine(workspace, "HCE600_MODEL_ALIGNER_SIM3.txt");
                 bool requiresFilteredDenseRebuild = false;
+                bool usedSparseFallback = false;
                 Hce600RtkCameraResidualReport? residualReportForZoning = null;
                 Hce600Sim3Fit? sim3Fit = null;
                 if (groundRelativeMapper)
@@ -1255,33 +1256,67 @@ public static partial class Hce600BlockStitchEngine
                     string localOpenMvsOutput = Path.Combine(workspace, "openmvs_local");
                     if (!File.Exists(localDensePlyPath) || new FileInfo(localDensePlyPath).Length < 128)
                     {
-                        int existingUndistortedImages = GroundOpenMvsCpuDenseEngine.CountUndistortedImages(localDenseWorkspace);
-                        if (existingUndistortedImages > 0)
+                        string? preservedCandidate = FindExistingPooledRecoveryPly(resultsRoot, blockNumber, blockPlan.Key);
+                        if (!string.IsNullOrWhiteSpace(preservedCandidate))
                         {
-                            report.Add($"  RESUME OpenMVS: colmap_dense_local сохранён и повторно используется ({existingUndistortedImages} undistorted images); повторный image_undistorter пропущен.");
-                            progress?.Report($"POOLED {blockNumber}: Resume — повторно используются {existingUndistortedImages} подготовленных undistorted images.");
+                            localDensePlyPath = preservedCandidate;
+                            report.Add("  Recovery: reusing preserved ANCHOR_CANDIDATE/OVERVIEW_ONLY PLY without rerunning COLMAP or OpenMVS: " + preservedCandidate);
+                            progress?.Report("POOLED " + blockNumber + ": found preserved PLY candidate; running only RANSAC Sim3 / RTK QA.");
                         }
                         else
                         {
-                            Directory.CreateDirectory(localDenseWorkspace);
-                            await Run(colmap, new[]
+                            int existingUndistortedImages = GroundOpenMvsCpuDenseEngine.CountUndistortedImages(localDenseWorkspace);
+                            if (existingUndistortedImages > 0)
                             {
-                                "image_undistorter", "--image_path", imageDir,
-                                "--input_path", selectedModel, "--output_path", localDenseWorkspace,
-                                "--output_type", "COLMAP", "--max_image_size", "2400"
-                            }, workspace, token, "POOLED", blockNumber, "pooled_image_undistorter_local", progress);
-                            if (GroundOpenMvsCpuDenseEngine.CountUndistortedImages(localDenseWorkspace) == 0)
-                                throw new InvalidDataException("COLMAP image_undistorter не создал локальные undistorted images.");
+                                report.Add("  RESUME OpenMVS: colmap_dense_local is reused (" + existingUndistortedImages + " undistorted images); image_undistorter is skipped.");
+                                progress?.Report("POOLED " + blockNumber + ": Resume reuses " + existingUndistortedImages + " undistorted images.");
+                            }
+                            else
+                            {
+                                Directory.CreateDirectory(localDenseWorkspace);
+                                await Run(colmap, new[]
+                                {
+                                    "image_undistorter", "--image_path", imageDir,
+                                    "--input_path", selectedModel, "--output_path", localDenseWorkspace,
+                                    "--output_type", "COLMAP", "--max_image_size", "2400"
+                                }, workspace, token, "POOLED", blockNumber, "pooled_image_undistorter_local", progress);
+                                if (GroundOpenMvsCpuDenseEngine.CountUndistortedImages(localDenseWorkspace) == 0)
+                                    throw new InvalidDataException("COLMAP image_undistorter не создал локальные undistorted images.");
+                            }
+                            var localDense = await Task.Run(() => GroundOpenMvsCpuDenseEngine.BuildFromColmapWorkspace(
+                                openMvsBin, localDenseWorkspace, localOpenMvsOutput,
+                                GroundOpenMvsCpuDenseEngine.DenseAlgorithm.CpuPatchMatch,
+                                message => progress?.Report("POOLED " + blockNumber + ": local dense cloud — " + message),
+                                token, "pipeline=HCE600-Pooled; block=" + blockPlan.Key + "; coordinates=COLMAP_LOCAL",
+                                denseResolutionLevel), token);
+                            bool densePlyReady = localDense.Success && File.Exists(localDense.DensePlyPath) &&
+                                new FileInfo(localDense.DensePlyPath).Length >= 128;
+                            if (!densePlyReady)
+                            {
+                                if (!ShouldUseSparsePlyFallback(densePlyReady, reprojectionQuality?.MeanReprojectionErrorPx))
+                                    throw new InvalidOperationException("OpenMVS не сформировал плотное облако; sparse PLY fallback разрешён только при mean reprojection <1 px. " + localDense.Message);
+                                string fallbackDirectory = Path.Combine(workspace,
+                                    "sparse_fallback_ply_" + DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture));
+                                Directory.CreateDirectory(fallbackDirectory);
+                                await Run(colmap, new[]
+                                {
+                                    "model_converter", "--input_path", selectedModel,
+                                    "--output_path", fallbackDirectory, "--output_type", "PLY"
+                                }, workspace, token, "POOLED", blockNumber, "pooled_sparse_fallback_model_converter_ply", progress);
+                                string fallbackPly = Path.Combine(fallbackDirectory, "points3D.ply");
+                                if (!GroundOpenMvsCpuDenseEngine.TryReadPlyHeader(fallbackPly,
+                                    out long fallbackVertices, out _, out string fallbackPlyError) || fallbackVertices < 1)
+                                    throw new InvalidDataException("COLMAP sparse PLY fallback is invalid: " + fallbackPlyError);
+                                localDensePlyPath = fallbackPly;
+                                usedSparseFallback = true;
+                                report.Add("  OpenMVS failed; sparse COLMAP model exported to PLY because mean reprojection is below 1 px. C# RANSAC Sim3 will georeference the fallback. PLY=" + fallbackPly + "; vertices=" + fallbackVertices.ToString(CultureInfo.InvariantCulture) + "; OpenMVS=" + localDense.Message);
+                                progress?.Report("POOLED " + blockNumber + ": OpenMVS failed; sparse PLY exported for RANSAC Sim3 georeferencing.");
+                            }
+                            else
+                            {
+                                localDensePlyPath = localDense.DensePlyPath;
+                            }
                         }
-                        var localDense = await Task.Run(() => GroundOpenMvsCpuDenseEngine.BuildFromColmapWorkspace(
-                            openMvsBin, localDenseWorkspace, localOpenMvsOutput,
-                            GroundOpenMvsCpuDenseEngine.DenseAlgorithm.CpuPatchMatch,
-                            message => progress?.Report($"POOLED {blockNumber}: локальное облако — {message}"),
-                            token, $"pipeline=HCE600-Pooled; block={blockPlan.Key}; coordinates=COLMAP_LOCAL",
-                            denseResolutionLevel), token);
-                        if (!localDense.Success || !File.Exists(localDense.DensePlyPath))
-                            throw new InvalidOperationException("OpenMVS не сформировал резервное локальное scene_dense.ply: " + localDense.Message);
-                        localDensePlyPath = localDense.DensePlyPath;
                     }
                     report.Add("  Local dense fallback: scene_dense.ply сохранён в block workspace до Sim3/RTK; слой продукта будет назначен только после завершения RTK QA.");
                     progress?.Report($"POOLED {blockNumber}: локальное scene_dense.ply сохранено до геопривязки.");
@@ -1482,14 +1517,31 @@ public static partial class Hce600BlockStitchEngine
                     throw new InvalidDataException("COLMAP model_converter не создал images.txt после SfM/model_aligner.");
 
                 string finalDensePlyPath;
-                if (groundRelativeMapper && !requiresFilteredDenseRebuild)
+                if (groundRelativeMapper && usedSparseFallback && requiresFilteredDenseRebuild)
                 {
-                    // No RTK camera outliers were excluded: apply the exact COLMAP Sim3 to
-                    // the preserved local dense cloud instead of running PatchMatch twice.
+                    string filteredFallbackDirectory = Path.Combine(workspace,
+                        "sparse_filtered_fallback_ply_" + DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture));
+                    Directory.CreateDirectory(filteredFallbackDirectory);
+                    await Run(colmap, new[]
+                    {
+                        "model_converter", "--input_path", selectedModel,
+                        "--output_path", filteredFallbackDirectory, "--output_type", "PLY"
+                    }, workspace, token, "POOLED", blockNumber, "pooled_filtered_sparse_fallback_model_converter_ply", progress);
+                    string filteredFallbackPly = Path.Combine(filteredFallbackDirectory, "points3D.ply");
+                    if (!GroundOpenMvsCpuDenseEngine.TryReadPlyHeader(filteredFallbackPly,
+                        out long filteredFallbackVertices, out _, out string filteredFallbackError) || filteredFallbackVertices < 1)
+                        throw new InvalidDataException("Filtered sparse PLY fallback is invalid: " + filteredFallbackError);
+                    finalDensePlyPath = filteredFallbackPly;
+                    report.Add("  RTK core REJECT threshold met; exported the already Sim3-aligned filtered sparse model instead of retrying failed OpenMVS. PLY=" + filteredFallbackPly + "; vertices=" + filteredFallbackVertices.ToString(CultureInfo.InvariantCulture));
+                }
+                else if (groundRelativeMapper && !requiresFilteredDenseRebuild)
+                {
                     Hce600RansacSim3.TransformDensePly(
-                        localDensePlyPath, georeferencedPly, sim3Fit ?? throw new InvalidOperationException("RANSAC Sim3 was not fitted before dense PLY transform."));
+                        localDensePlyPath, georeferencedPly, sim3Fit ?? throw new InvalidOperationException("RANSAC Sim3 was not fitted before PLY transform."));
                     finalDensePlyPath = georeferencedPly;
-                    report.Add("  Dense Sim3: local scene_dense.ply transformed with C# RANSAC Sim3; no RTK cameras required exclusion.");
+                    report.Add(usedSparseFallback
+                        ? "  Sparse fallback Sim3: COLMAP sparse PLY transformed to MSK-25 by C# RANSAC + Umeyama; OpenMVS was not rerun."
+                        : "  Dense Sim3: local scene_dense.ply transformed with C# RANSAC Sim3; OpenMVS was not rerun.");
                 }
                 else
                 {
@@ -1686,6 +1738,38 @@ public static partial class Hce600BlockStitchEngine
         progress?.Report($"Pooled processing finished: {completed} completed, {skipped} skipped, {failed} failed/needs-review.");
         return string.Join(Environment.NewLine, report) + Environment.NewLine + "Report: " + reportPath;
     }
+
+    public static bool CanResumeFromSavedMapper(bool hasReusableBlockDatabase,
+        bool hasReusableMapperModel, bool hasDenseArtifact) =>
+        hasReusableBlockDatabase && hasReusableMapperModel && !hasDenseArtifact;
+
+    public static bool ShouldUseSparsePlyFallback(bool densePlyReady, double? meanReprojectionErrorPixels) =>
+        !densePlyReady && meanReprojectionErrorPixels is double error &&
+        double.IsFinite(error) && error < 1.0;
+
+    private static string? FindExistingPooledRecoveryPly(string resultsRoot, int blockNumber, string blockKey)
+    {
+        string anchor = Path.Combine(resultsRoot, "ANCHOR_CANDIDATE",
+            "block_" + blockNumber.ToString("D4", CultureInfo.InvariantCulture) + "_ANCHOR_CANDIDATE.ply");
+        string overview = Path.Combine(resultsRoot, "OVERVIEW",
+            "block_" + blockNumber.ToString("D4", CultureInfo.InvariantCulture) + "_OVERVIEW_ONLY_ТОЛЬКО_ДЛЯ_ОБЗОРНОСТИ.ply");
+        foreach (string candidate in new[] { anchor, overview })
+        {
+            if (!File.Exists(candidate) || new FileInfo(candidate).Length < 128) continue;
+            string metadataPath = Path.ChangeExtension(candidate, ".json");
+            if (!File.Exists(metadataPath)) continue;
+            try
+            {
+                using var metadata = System.Text.Json.JsonDocument.Parse(File.ReadAllText(metadataPath));
+                if (metadata.RootElement.TryGetProperty("blockKey", out var key) &&
+                    string.Equals(key.GetString(), blockKey, StringComparison.OrdinalIgnoreCase))
+                    return candidate;
+            }
+            catch (Exception ex) when (ex is IOException || ex is System.Text.Json.JsonException) { }
+        }
+        return null;
+    }
+
     public static string CleanupCompletedPooledBlockDatabaseCopies(
         string outputRoot, string blockId, string blockKey)
     {
