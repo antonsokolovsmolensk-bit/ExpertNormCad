@@ -1,5 +1,5 @@
 # ОСНОВНОЙ ДОКУМЕНТ DOCS — EXPERTNORMCAD
-Версия документа: 39
+Версия документа: 40
 Последнее обновление: 28.12.2026
 Рабочая ветка: `feature/3d-cloud-pooled-recovery-20261223`
 
@@ -10523,3 +10523,14 @@ The pooled engine preserves all three categories as separate outputs. A failed R
 
 
 - **28.12.2026 — визуализация временного перспективного створа:** во время анализа существующее окно обновляет видеопредпросмотр с ограниченной частотой около 3 кадров/с и перерисовывает текущие `CurrentFrameGate`, а не исходные экранные линии. После завершения анализа постоянные створы возвращаются к исходному виду. Добавлена отдельная синтетическая проверка истинного projective warp с ненулевыми M20/M21 и контрольной точкой; это дополняет тест постепенного 45° поворота.
+
+
+## HCE600 pooled RTK robust Sim3 and Balanced densification — 28.12.2026
+
+- Pooled GroundHCE600 alignment no longer invokes the external COLMAP `model_aligner`. Camera centres paired by `HCE600_MODEL_ALIGNER_REFERENCE_IMAGES.txt` are fitted in C# using deterministic RANSAC + Umeyama SVD Sim(3), with separate plan and height inlier gates of 0.10 m and a minimum of six cameras.
+- The fitted transform is applied to COLMAP TXT camera poses and 3D points; `model_converter` only serializes the transformed TXT model to BIN. The same saved Sim(3) transforms the already completed local `openmvs_local/scene_dense.ply`; this does not rerun OpenMVS.
+- Sim(3) is evaluated in double precision end-to-end to retain centimetre accuracy in projected MSK-25 coordinates. The immutable previous `sparse_aligned_full` is not overwritten; the RANSAC result is stored in `sparse_aligned_full_ransac`.
+- RTK residual reports remain separate CSV/JSON products. PASS is plan ≤0.05 m and height ≤0.08 m; WARN is above PASS but within 0.10 m on both axes; REJECT is above 0.10 m on plan or height. Only REJECT cameras in the primary core reaching at least 10% of registered core cameras (minimum two) trigger `image_deleter` and a filtered OpenMVS rebuild. Isolated REJECT cameras remain flagged and are excluded from WORKING camera corridors without rebuilding dense.
+- Balanced OpenMVS CPU densification now forces `--resolution-level 2` and retains the existing 6/8 worker selection and process watchdog. Level 2 is quarter-resolution input; actual point spacing/accuracy remains a field-validation item, not a guaranteed 5–10 mm survey accuracy claim.
+- The existing pooled workspace discovery, `HCE600_Stitch_Pooled_GLOBAL_*` folder naming, saved Global Graph, Resume queue, and detection/reuse of `openmvs_local/scene_dense.ply` were not redesigned. If the local dense PLY is already valid, the code proceeds directly to Sim(3) and QA.
+- Regression covers a synthetic 87 m RTK outlier, C# sparse camera pose transformation, CSV/JSON residual output, and Balanced Level 2 selection. Windows CI must pass on the exact commit before publishing a control prerelease.

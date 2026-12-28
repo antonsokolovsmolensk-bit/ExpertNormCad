@@ -1654,3 +1654,12 @@ Updated watchdog rules:
 Regression checks verify CPU-active, file-update and IO-write protection; true idle termination; enforcement of the overall timeout; Balanced 6/8-thread selection; and preservation of prepared COLMAP images, `scene.mvs` and partial depth maps.
 
 The recursive OpenMVS fingerprint intentionally excludes the application's own `logs/` subtree (including periodic watchdog samples), while retaining root-level native `DensifyPointCloud-*.log`, `depth*.dmap` and other OpenMVS output files. This prevents the supervisor from keeping its own idle timer alive by writing its sample records.
+
+
+## 28.12.2026 — RANSAC Sim3 and dense Resume
+
+Pooled GroundHCE600 no longer calls COLMAP `model_aligner`. The registered camera centres from `sparse_mapper/0` are paired with `HCE600_MODEL_ALIGNER_REFERENCE_IMAGES.txt`; a deterministic C# RANSAC loop samples three cameras, refines the consensus with Umeyama SVD and accepts only plan and height residuals ≤0.10 m. At least six inlier cameras are mandatory. The transform is written to `HCE600_MODEL_ALIGNER_SIM3.txt`, then applied in double precision to the COLMAP TXT model (camera centres/orientations and 3D points); `model_converter` is used only for TXT→BIN serialization. A valid local `openmvs_local/scene_dense.ply` is transformed by the same Sim(3) and is not densified again.
+
+RTK camera residual CSV/JSON preserve independent plan and height residuals: PASS ≤0.05 m plan and ≤0.08 m height; WARN above PASS through 0.10 m on both axes; REJECT above 0.10 m on either axis. `image_deleter` and filtered OpenMVS rebuild are triggered only when REJECT cameras in the primary block core reach 10% of registered core cameras (minimum two). Isolated REJECT cameras remain visible in QA and their camera corridors are not admitted to WORKING.
+
+Balanced mode now uses `--resolution-level 2` (quarter-resolution input) with the existing max-thread policy (6 on 12 logical CPUs, up to 8 on larger CPUs), 60% Job Object cap, and activity-aware watchdog. Level 2 improves runtime but must not be interpreted as a guaranteed point-spacing or absolute survey-accuracy result; field QA remains required.

@@ -2715,3 +2715,13 @@ The final georeferenced WORKING subset is now written per block as `WORKING/bloc
 - Предпросмотр во время анализа обновляется около 3 кадров/с; поверх текущего кадра рисуются frame-local `CurrentFrameGate`, поэтому временный перспективный створ визуально следует за дорогой. По завершении анализа оверлей возвращается к сохранённым базовым линиям.
 - XML-комментарий стабилизатора уточнён: используется road-plane candidate homography, а не similarity transform.
 - TrafficRegression дополнена true-perspective fixture с ненулевыми projective coefficients M20/M21 и сравнением отображения контрольной точки с известной матрицей.
+
+
+## 2026-12-28 — HCE600 pooled RTK Sim3 and OpenMVS Balanced tuning
+
+- Added `Hce600RansacSim3`: deterministic RANSAC + Umeyama SVD, 10 cm independent plan/height inlier thresholds, minimum six cameras, double-precision transform.
+- Replaced pooled external `model_aligner` execution with C# transformation of COLMAP TXT camera poses and 3D points, followed by COLMAP `model_converter` TXT→BIN only. Previous `sparse_aligned_full` remains untouched; new output uses `sparse_aligned_full_ransac`.
+- Existing `openmvs_local/scene_dense.ply` is reused and transformed directly by the same Sim(3). No dense reconstruction is repeated when that artifact is already valid.
+- RTK residual report policy is PASS 5 cm plan / 8 cm height, WARN through 10 cm on both axes, REJECT above 10 cm on either axis. Significant core rejects trigger image_deleter and filtered dense rebuild (≥10% of registered primary cameras, minimum 2); isolated rejects remain in reports and are excluded from WORKING camera zones without a full rebuild.
+- Balanced CPU OpenMVS now selects resolution level 2 while retaining the existing 6/8 worker cap and watchdog.
+- Added synthetic regression for an 87.086 m RTK outlier, Sim(3) recovery, transformed sparse camera poses and residual CSV/JSON. Awaiting exact-commit Windows CI validation; no prerelease published yet.
