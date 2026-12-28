@@ -1637,3 +1637,18 @@ This section supersedes the earlier pooled RTK residual policy that used 0.5 m /
 3. **OVERVIEW_ONLY** — material that cannot be certified or has weak/disconnected internal geometry. Preserve it separately with the filename and metadata label «Только для обзорности»; never merge it into WORKING or engineering DTM.
 
 The pooled engine preserves all three categories as separate outputs. A failed RTK alignment/QA does not delete the local dense PLY; when sparse registration is accepted and mean reprojection error is below 1 px, the catch/recovery path stores it as ANCHOR_CANDIDATE, otherwise it is retained as OVERVIEW_ONLY. Regression coverage verifies centimetre boundaries, separate plan/height report columns, the exact image-deleter reject list, missing-RTK retention, and explicit metadata for all three layers. The full aligned sparse model and existing run/database folders remain untouched.
+
+
+## OpenMVS watchdog activity and pooled dense Resume — 28.12.2026
+
+The 28.12.2026 Block 0001 diagnostic (`GLOBAL/HCE600-GRAPH-0001`, `9FF06F7FAB5AE9EA`) confirms that OpenMVS DensifyPointCloud was actively processing when the 15-minute watchdog fired. Its native `DensifyPointCloud-*.log` records 439 calibrated images and successive depth maps; process samples show CPU around 16.2–16.8% of all logical processors and process-tree writes reaching 720,941,670 bytes. The dense PLY is a final output and is not a suitable sole activity signal during depth-map generation.
+
+Updated watchdog rules:
+
+- For OpenMVS `DensifyPointCloud.exe`, `ReconstructMesh.exe`, `TextureMesh.exe` and `RefineMesh.exe`, pass the OpenMVS working directory as the monitored activity path. The monitor recursively fingerprints files, including `depth*.dmap` and native `DensifyPointCloud*.log` files.
+- Process-tree CPU above 1% of total logical-core capacity, an increase in process-tree `io_write_bytes`, or any monitored file change refreshes the activity clock. These active-work signals suppress both the 15-minute stdout/file idle rule and the 3-minute zero-CPU rule. If activity stops, idle detection resumes. The independent overall stage timeout (8 hours by default) is never suppressed.
+- The watchdog report now distinguishes overall-timeout, zero-CPU idle and no-output/no-file-activity reasons; periodic metric samples themselves do not count as external work.
+- Balanced DensifyPointCloud selects `max(1, min(8, logicalProcessors / 2))` workers: 6 on 12 logical CPUs and at most 8 on 16 or more. The Windows Job Object's 60% aggregate CPU cap remains the hard budget. Non-Balanced mode retains the previous conservative 1–2 worker setting. OpenMVS process environment variables honor the same explicit `--max-threads` value.
+- On pooled Resume, a populated `colmap_dense_local/images` is reused without rerunning `image_undistorter`; a valid `openmvs_local/scene.mvs` skips InterfaceCOLMAP; existing `depth*.dmap` and native OpenMVS logs are retained in place before restarting DensifyPointCloud. Never delete or recreate the interrupted `openmvs_local` workspace during this recovery path.
+
+Regression checks verify CPU-active, file-update and IO-write protection; true idle termination; enforcement of the overall timeout; Balanced 6/8-thread selection; and preservation of prepared COLMAP images, `scene.mvs` and partial depth maps.
