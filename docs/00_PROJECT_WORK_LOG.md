@@ -2554,7 +2554,7 @@ Implemented the RTK QA stage after Sim3 alignment. The full aligned sparse model
 The pooled auto-processing handler now performs read-only manifest/workspace inspection before launching heavy stages and binds the saved block list first. A regression test verifies stable BlockKey, Primary/Context counts, RUNNING status and unchanged manifest bytes.
 
 
-Follow-up: successful legacy/base and versioned `<BlockId>_RUN_*` workspaces are also eligible for cleanup, but only after their own georeferenced PLY plus QA manifest passes catalog inspection. Resume inventory now recognizes both aligned-full and OpenMVS-filtered sparse models after local DB cleanup.
+Correction 28.12.2026: cleanup is narrowed to the exact canonical `POOLED_BLOCKS/<BlockId>` workspace only. Versioned `<BlockId>_RUN_*` workspaces and backups are always preserved, including their database and SQLite sidecars. Resume inventory recognizes aligned-full and OpenMVS-filtered sparse models after canonical block DB cleanup.
 
 
 ## Traffic / ПОС-АД — классификация, осность и память подтверждённых примеров (27.12.2026)
