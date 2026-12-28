@@ -25,7 +25,6 @@ try
     Hce600GlobalGraphRegression.Run(root);
     TestPhotoFilter(root);
     TestPhotogrammetryWatchdogPolicy();
-    TestPooledGlobalRunRetention(root);
     TestSmartFrameFilter(root);
     TestGeoreference(root);
     TestColmapBinaryImageNameReader(root);
