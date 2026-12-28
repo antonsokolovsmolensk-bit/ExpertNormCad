@@ -664,6 +664,10 @@ public static class Hce600ColmapGeoreference
         if (vertexCount < 0 || xIndex < 0 || yIndex < 0 || zIndex < 0)
             throw new InvalidDataException("PLY does not contain a valid vertex element with x/y/z.");
 
+        // The destination may be a fresh WORKING folder during pooled recovery.
+        // Create it here so every caller of the shared PLY transformer is safe.
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outputPath))!);
+
         if (format.Contains("ascii", StringComparison.Ordinal))
         {
             using var output = new FileStream(outputPath, FileMode.Create, FileAccess.Write, FileShare.None);
