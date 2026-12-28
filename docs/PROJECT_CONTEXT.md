@@ -10542,3 +10542,12 @@ The pooled engine preserves all three categories as separate outputs. A failed R
 - Windows control build #3726 completed successfully. COLMAP 4.1.1 CPU-only and OpenMVS CPU-only smoke tests, ExpertNormCAD build, raster guide regression, HCE600 filter/georeference (including RANSAC Sim3 and dense PLY output path), and isolated Traffic/SQLite regression all passed.
 - The final PLY transformer now creates the destination directory before opening the output file, covering fresh `WORKING` destinations. This fixes the regression failure seen in #3725.
 - The `[package]`-triggered publish/package steps were skipped on this commit; no control ZIP or prerelease was produced by #3726. Next: package-trigger commit, then verify exact-HEAD CI, release flags, ZIP asset and SHA-256.
+
+## Pooled field recovery hardening — 28.12.2026
+
+- A pooled block in manifest state `COMPLETED` / UI status `[Готово]` is not excluded from georeference recovery. The read-only inventory recognizes `openmvs_local/scene_dense.ply`, `ANCHOR_CANDIDATE` and `OVERVIEW` result PLYs and exposes `CanGeoreferenceExistingDense` with the `[ДОПРИВЯЗКА]` label. Source PLYs remain read-only; accepted output is routed through the existing WORKING product pipeline.
+- OpenMVS DensifyPointCloud receives exactly one conservative retry after a non-zero process result: `--max-threads 1 --resolution-level 2 --number-views 4 --number-views-fuse 2`. Existing `depth*.dmap` files are not deleted; attempts have separate logs.
+- If Densify still fails and sparse mean reprojection error is below 1 px, COLMAP exports sparse 3D points to PLY. The in-process C# RANSAC + Umeyama Sim3 and RTK QA then place the fallback in МСК-25. If core RTK rejects require filtering, the filtered aligned sparse model is exported rather than retrying the failed dense stage.
+- Resume can reuse a valid block `database.db` and `sparse_mapper/0` even when an OpenMVS `scene.mvs` exists from an interrupted densification attempt; matching and mapper are skipped.
+- The 3D PLY viewer display budget is raised to 2,000,000 sampled vertices; point rendering uses antialiasing and a larger point footprint. Toolbar buttons use a dark, high-contrast style.
+- Synthetic regressions cover completed/anchor-candidate eligibility, one-shot retry after `0xC0000409`, sparse fallback gating, and mapper resume. Field runs and source databases are not test inputs.

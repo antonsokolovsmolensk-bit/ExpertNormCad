@@ -623,7 +623,7 @@ public partial class PlyPointCloudViewerWindow : Window
             (buckets[key] ??= new List<SKPoint>()).Add(new SKPoint(sx, sy));
         }
 
-        using var paint = new SKPaint { IsAntialias = false, StrokeWidth = 2.0f, StrokeCap = SKStrokeCap.Round };
+        using var paint = new SKPaint { IsAntialias = true, StrokeWidth = 2.6f, StrokeCap = SKStrokeCap.Round };
         for (int key = 0; key < buckets.Length; key++)
         {
             var points = buckets[key];

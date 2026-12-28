@@ -884,6 +884,26 @@ static void TestHce600PooledResumeInspection(string root)
         "Pooled inspection must expose saved NEEDS_REVIEW blocks as [ДОПРИВЯЗКА] with the stored reason.");
     Require(string.Equals(before, after, StringComparison.Ordinal),
         "Pooled read-only inspection must not mutate pooled-queue-state.v2.json.");
+
+    string completedOutput = Path.Combine(root, "pooled-completed-anchor-inspection");
+    Hce600PooledManifestStore.SaveNew(completedOutput, plan, frames);
+    Hce600PooledManifestStore.UpdateBlockState(completedOutput, key, "COMPLETED",
+        "Synthetic regression: block completed with ANCHOR_CANDIDATE.");
+    string completedWorkspace = Path.Combine(completedOutput, "_PROCESS_QUEUE", "POOLED_BLOCKS", blockId);
+    Directory.CreateDirectory(Path.Combine(completedWorkspace, "openmvs_local"));
+    File.WriteAllBytes(Path.Combine(completedWorkspace, "openmvs_local", "scene_dense.ply"), new byte[256]);
+    string candidateDirectory = Path.Combine(completedOutput, "01_РЕЗУЛЬТАТЫ", "POOLED", "ANCHOR_CANDIDATE");
+    Directory.CreateDirectory(candidateDirectory);
+    string candidatePly = Path.Combine(candidateDirectory, "block_0001_ANCHOR_CANDIDATE.ply");
+    File.WriteAllBytes(candidatePly, new byte[256]);
+    File.WriteAllText(Path.ChangeExtension(candidatePly, ".json"),
+        JsonSerializer.Serialize(new { blockKey = key, pointCloudPath = candidatePly }));
+    var completedInspection = Hce600PooledResumeInspection.Inspect(completedOutput);
+    var completedBlock = completedInspection.Queue.Blocks.Single();
+    Require(completedBlock.DisplayStatus == "[Готово]" &&
+            completedBlock.ResumeGuardLabel == "[ДОПРИВЯЗКА]" &&
+            completedBlock.CanGeoreferenceExistingDense,
+        "A [Готово]/COMPLETED block with openmvs_local scene_dense.ply and ANCHOR_CANDIDATE must remain selectable for georeference-only recovery.");
 }
 
 static void TestHce600PooledRunLocator(string root)
@@ -2560,6 +2580,21 @@ static void TestGroundOpenMvsCpuArguments()
         "CPU OpenMVS arguments must preserve the pinned OpenMVS default Level 1 for backward compatibility and retain the two-thread limit.");
     var level2 = ExpertNormCAD.Engines.GroundOpenMvsCpuDenseEngine.BuildCpuDensifyArguments(
         @"C:\\work\\scene.mvs", 6, ExpertNormCAD.Engines.GroundOpenMvsCpuDenseEngine.DenseAlgorithm.CpuPatchMatch, 2);
+    var safeRetryArgs = ExpertNormCAD.Engines.GroundOpenMvsCpuDenseEngine.BuildSafeDensifyRetryArguments(@"C:\\work\\scene.mvs");
+    Require(safeRetryArgs.SequenceEqual(new[] { @"C:\\work\\scene.mvs", "--max-threads", "1", "--resolution-level", "2", "--number-views", "4", "--number-views-fuse", "2" }),
+        "OpenMVS safe retry must use one CPU thread, resolution level 2, four views and two fuse views.");
+    int densifyCalls = 0;
+    var retryResult = ExpertNormCAD.Engines.GroundOpenMvsCpuDenseEngine.RunDensifyWithSingleSafeRetry(
+        level2, @"C:\\work\\scene.mvs", args =>
+        {
+            densifyCalls++;
+            return densifyCalls == 1
+                ? (false, "ExitCode=-1073740791 (0xC0000409)")
+                : (true, "safe retry succeeded");
+        });
+    Require(retryResult.Success && retryResult.Retried && densifyCalls == 2 &&
+            retryResult.Message.Contains("0xC0000409", StringComparison.Ordinal),
+        "An OpenMVS 0xC0000409 failure must trigger exactly one safe retry and preserve the original failure in diagnostics.");
     Require(level2.Contains("--resolution-level") && level2[Array.IndexOf(level2.ToArray(), "--resolution-level") + 1] == "2",
         "OpenMVS Level 2 must be supported for Balanced CPU densification.");
     Require(ExpertNormCAD.Engines.GroundOpenMvsCpuDenseEngine.ResolveDensifyResolutionLevel(1, true) == 2 &&
@@ -2581,6 +2616,12 @@ static void TestGroundOpenMvsCpuArguments()
     }
     catch (ArgumentOutOfRangeException) { rejected = true; }
     Require(rejected, "OpenMVS argument builder must reject worker counts above the Balanced-mode ceiling of eight.");
+    Require(Hce600BlockStitchEngine.CanResumeFromSavedMapper(true, true, false) &&
+            !Hce600BlockStitchEngine.CanResumeFromSavedMapper(true, true, true) &&
+            Hce600BlockStitchEngine.ShouldUseSparsePlyFallback(false, 0.676) &&
+            !Hce600BlockStitchEngine.ShouldUseSparsePlyFallback(false, 1.0) &&
+            !Hce600BlockStitchEngine.ShouldUseSparsePlyFallback(true, 0.5),
+        "Pooled recovery must reuse sparse_mapper/0 despite a saved OpenMVS scene and allow sparse PLY fallback only after a failed dense build with reprojection <1 px.");
 }
 
 static void TestHce600SelectedBlockRunnerArguments()
