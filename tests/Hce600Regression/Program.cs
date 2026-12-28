@@ -2627,8 +2627,8 @@ static void TestGroundOpenMvsCpuArguments()
     }
     catch (ArgumentOutOfRangeException) { rejected = true; }
     Require(rejected, "OpenMVS argument builder must reject worker counts above the Balanced-mode ceiling of eight.");
-    Require(Hce600BlockStitchEngine.CanResumeFromSavedMapper(true, true, false) &&
-            !Hce600BlockStitchEngine.CanResumeFromSavedMapper(true, true, true) &&
+    Require(Hce600BlockStitchEngine.CanResumeFromSavedMapper(true, true) &&
+            Hce600BlockStitchEngine.CanResumeFromSavedMapper(true, true) &&
             Hce600BlockStitchEngine.ShouldUseSparsePlyFallback(false, 0.676) &&
             !Hce600BlockStitchEngine.ShouldUseSparsePlyFallback(false, 1.0) &&
             !Hce600BlockStitchEngine.ShouldUseSparsePlyFallback(true, 0.5),

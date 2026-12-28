@@ -749,12 +749,12 @@ public static partial class Hce600BlockStitchEngine
                 bool hasReusableBlockDatabase = Directory.Exists(workspace) &&
                     Hce600GlobalGraphPreflight.HasReusablePooledBlockDatabase(database, expectedBlockImageNames);
                 if (georeferenceOnly && !CanResumeFromSavedMapper(
-                    hasReusableBlockDatabase, hasReusableMapperModel, hasDenseArtifact))
+                    hasReusableBlockDatabase, hasReusableMapperModel))
                     throw new InvalidDataException("Georeference-only recovery stopped: a reusable block database.db and sparse_mapper/0 are both required. Matching/mapper will not be rerun.");
                 // Keep a saved block DB when it still contains the complete image/SIFT inventory.
                 // Replacing it with a fresh Global Graph snapshot would discard exhaustive raw
                 // matches already computed by matches_importer before an interrupted/failed block.
-                if (CanResumeFromSavedMapper(hasReusableBlockDatabase, hasReusableMapperModel, hasDenseArtifact))
+                if (CanResumeFromSavedMapper(hasReusableBlockDatabase, hasReusableMapperModel))
                 {
                     reuseExistingBlockDatabase = true;
                     reuseSavedSparseMapper = true;
@@ -1771,8 +1771,8 @@ public static partial class Hce600BlockStitchEngine
     }
 
     public static bool CanResumeFromSavedMapper(bool hasReusableBlockDatabase,
-        bool hasReusableMapperModel, bool hasDenseArtifact) =>
-        hasReusableBlockDatabase && hasReusableMapperModel && !hasDenseArtifact;
+        bool hasReusableMapperModel) =>
+        hasReusableBlockDatabase && hasReusableMapperModel;
 
     public static bool ShouldUseSparsePlyFallback(bool densePlyReady, double? meanReprojectionErrorPixels) =>
         !densePlyReady && meanReprojectionErrorPixels is double error &&
