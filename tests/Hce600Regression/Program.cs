@@ -2506,7 +2506,7 @@ static void TestHce600RansacSim3(string root)
         if(i==8)e+=87.086407;
         string name=$"frame_{i:D3}.jpg";
         refLines.Add($"{name} {e.ToString("R",CultureInfo.InvariantCulture)} {n.ToString("R",CultureInfo.InvariantCulture)} {h.ToString("R",CultureInfo.InvariantCulture)}");
-        imageLines.Add($"{i+1} 1 0 0 0 {-p.X.ToString("R",CultureInfo.InvariantCulture)} {-p.Y.ToString("R",CultureInfo.InvariantCulture)} {-p.Z.ToString("R",CultureInfo.InvariantCulture)} 1 {name}");
+        imageLines.Add($"{i+1} 1 0 0 0 {(-p.X).ToString("R",CultureInfo.InvariantCulture)} {(-p.Y).ToString("R",CultureInfo.InvariantCulture)} {(-p.Z).ToString("R",CultureInfo.InvariantCulture)} 1 {name}");
         imageLines.Add("");
     }
     File.WriteAllLines(images,imageLines);File.WriteAllLines(refs,refLines);
