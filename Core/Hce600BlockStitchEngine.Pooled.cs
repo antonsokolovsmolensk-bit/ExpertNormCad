@@ -1653,22 +1653,19 @@ public static partial class Hce600BlockStitchEngine
     {
         string pooledRoot = Path.GetFullPath(Path.Combine(outputRoot, "_PROCESS_QUEUE", "POOLED_BLOCKS"));
         if (!Directory.Exists(pooledRoot)) return "SKIPPED: POOLED_BLOCKS does not exist.";
-        var messages = new List<string>();
-        foreach (string workspace in Directory.EnumerateDirectories(pooledRoot, blockId + "*", SearchOption.TopDirectoryOnly))
-        {
-            string name = Path.GetFileName(workspace);
-            if (!name.Equals(blockId, StringComparison.OrdinalIgnoreCase) &&
-                !name.StartsWith(blockId + "_RUN_", StringComparison.OrdinalIgnoreCase))
-                continue;
-            var inspection = Hce600GeoreferencedBlockCatalog.Inspect(workspace, blockKey);
-            if (!inspection.IsReady) continue;
-            string result = TryCleanupCompletedPooledBlockDatabase(
-                outputRoot, workspace, inspection.PointCloudPath);
-            messages.Add(name + ": " + result);
-        }
-        return messages.Count == 0
-            ? "No workspace with a verified georeferenced PLY/QA manifest was eligible for database cleanup."
-            : string.Join(" | ", messages);
+
+        // Strict scope: only the canonical POOLED_BLOCKS/<BlockId> workspace belonging
+        // to this completed block is eligible. Versioned backups and other run copies stay intact.
+        string workspace = Path.GetFullPath(Path.Combine(pooledRoot, blockId));
+        if (!Directory.Exists(workspace))
+            return "SKIPPED: canonical POOLED_BLOCKS/<BlockId> workspace does not exist.";
+
+        var inspection = Hce600GeoreferencedBlockCatalog.Inspect(workspace, blockKey);
+        if (!inspection.IsReady)
+            return "SKIPPED: canonical block workspace has no verified georeferenced PLY/QA manifest; database retained.";
+
+        return blockId + ": " + TryCleanupCompletedPooledBlockDatabase(
+            outputRoot, workspace, inspection.PointCloudPath);
     }
 
     /// <summary>
