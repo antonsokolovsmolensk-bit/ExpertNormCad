@@ -84,6 +84,8 @@ try
     TestHce600PooledFrameIntake(root);
     TestHce600Pooled26TaskIntake(root);
     TestHce600PooledResumeInspection(root);
+    TestHce600PooledRunLocator(root);
+    TestHce600PooledBlockDatabaseCleanup(root);
     TestHce600PooledExecutionLegacyGuard(root);
     TestHce600BlockDiagnosticsArtifactWhitelist();
     TestHce600StereoIntersection(root);
@@ -869,26 +871,100 @@ static void TestHce600PooledResumeInspection(string root)
         "Pooled read-only inspection must not mutate pooled-queue-state.v2.json.");
 }
 
-static void TestPooledGlobalRunRetention(string root)
+static void TestHce600PooledRunLocator(string root)
 {
-    string parent = Path.Combine(root, "pooled-global-retention");
-    string active = Path.Combine(parent, "HCE600_Stitch_Pooled_GLOBAL_20261227_230000_000");
-    string protectedBlockOne = Path.Combine(parent, "HCE600_Stitch_Pooled_GLOBAL_20261227_070123_044");
-    string obsolete = Path.Combine(parent, "HCE600_Stitch_Pooled_GLOBAL_20261226_120000_000");
-    Directory.CreateDirectory(active);
-    Directory.CreateDirectory(protectedBlockOne);
-    Directory.CreateDirectory(obsolete);
-    File.WriteAllText(Path.Combine(protectedBlockOne, "preserve.txt"), "439/475");
-    File.WriteAllText(Path.Combine(obsolete, "obsolete.txt"), "old");
+    string source = Path.Combine(root, "Bagrationa_2412");
+    Directory.CreateDirectory(source);
+    string results = Path.Combine(root, "Bagrationa_2412_ExpertNormCAD_Results");
+    string earlier = Path.Combine(results, "HCE600_Stitch_Pooled_GLOBAL_20261227_070123_044");
+    string latest = Path.Combine(results, "HCE600_Stitch_Pooled_GLOBAL_20261227_140233_108");
+    string newerWithoutManifest = Path.Combine(results, "HCE600_Stitch_Pooled_GLOBAL_20261228_000000_000");
+    foreach (string directory in new[] { earlier, latest, newerWithoutManifest })
+        Directory.CreateDirectory(directory);
+    foreach (string run in new[] { earlier, latest })
+    {
+        string manifest = Hce600PooledManifestStore.GetPath(run);
+        Directory.CreateDirectory(Path.GetDirectoryName(manifest)!);
+        File.WriteAllText(manifest, "{ }", new UTF8Encoding(false));
+    }
 
-    string result = Hce600BlockStitchEngine.CleanupOldPooledGlobalRuns(parent, active, protectedBlockOne);
-    Require(Directory.Exists(active) && Directory.Exists(protectedBlockOne) &&
-            File.Exists(Path.Combine(protectedBlockOne, "preserve.txt")) && !Directory.Exists(obsolete),
-        "Pooled retention must preserve the active run and the explicitly protected Block 1 run while removing stale pooled-global siblings.");
-    Require(Directory.GetDirectories(parent, "HCE600_Stitch_Pooled_GLOBAL_*", SearchOption.TopDirectoryOnly).Length == 2,
-        "Pooled retention must leave no more than the active run and one previous backup.");
-    Require(result.Contains("removed=1", StringComparison.Ordinal),
-        "Pooled retention diagnostics must report the removed stale run.");
+    string? found = Hce600PooledRunLocator.FindLatestExistingRun(results);
+    string? foundForObject = Hce600PooledRunLocator.FindLatestExistingRunForObject(source);
+    Require(string.Equals(found, latest, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(foundForObject, latest, StringComparison.OrdinalIgnoreCase),
+        "Pooled resume discovery must select the newest timestamped sibling containing pooled-queue-state.v2.json.");
+    Require(Directory.Exists(earlier) && Directory.Exists(latest) && Directory.Exists(newerWithoutManifest) &&
+            Directory.GetDirectories(results, "HCE600_Stitch_Pooled_GLOBAL_*", SearchOption.TopDirectoryOnly).Length == 3,
+        "Pooled run discovery must be read-only: it must neither delete sibling runs nor create a replacement run.");
+
+    string emptyResults = Path.Combine(root, "Bagrationa_2412_empty_ExpertNormCAD_Results");
+    Directory.CreateDirectory(emptyResults);
+    Require(Hce600PooledRunLocator.FindLatestExistingRun(emptyResults) is null &&
+            Directory.GetDirectories(emptyResults, "HCE600_Stitch_Pooled_GLOBAL_*", SearchOption.TopDirectoryOnly).Length == 0,
+        "When no pooled manifest exists, discovery must return null without creating an empty Global run.");
+}
+
+static void TestHce600PooledBlockDatabaseCleanup(string root)
+{
+    string output = Path.Combine(root, "HCE600_Stitch_Pooled_GLOBAL_cleanup-regression");
+    string blockKey = "TaskA/block_0001";
+    string blockId = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+        Encoding.UTF8.GetBytes(blockKey)))[..16];
+    string workspace = Path.Combine(output, "_PROCESS_QUEUE", "POOLED_BLOCKS", blockId);
+    string openMvs = Path.Combine(workspace, "openmvs");
+    string sparseMapper = Path.Combine(workspace, "sparse_mapper", "0");
+    Directory.CreateDirectory(openMvs);
+    Directory.CreateDirectory(sparseMapper);
+
+    string database = Path.Combine(workspace, "database.db");
+    File.WriteAllText(database, "block-local SQLite database", new UTF8Encoding(false));
+    File.WriteAllText(database + "-wal", "block-local WAL", new UTF8Encoding(false));
+    File.WriteAllText(database + "-shm", "block-local SHM", new UTF8Encoding(false));
+    File.WriteAllBytes(Path.Combine(sparseMapper, "images.bin"), new byte[] { 1, 2, 3 });
+    File.WriteAllBytes(Path.Combine(sparseMapper, "cameras.bin"), new byte[] { 4, 5, 6 });
+    File.WriteAllBytes(Path.Combine(sparseMapper, "points3D.bin"), new byte[] { 7, 8, 9 });
+
+    string globalGraph = Path.Combine(output, "_IMAGE_TASK_GRAPH");
+    Directory.CreateDirectory(globalGraph);
+    string sharedDatabase = Path.Combine(globalGraph, "database.db");
+    File.WriteAllText(sharedDatabase, "shared Global Graph database", new UTF8Encoding(false));
+    string manifest = Hce600PooledManifestStore.GetPath(output);
+    Directory.CreateDirectory(Path.GetDirectoryName(manifest)!);
+    File.WriteAllText(manifest, "{ pooled queue must survive cleanup }", new UTF8Encoding(false));
+
+    string ply = Hce600GeoreferencedBlockCatalog.GetPointCloudPath(workspace);
+    string skipped = Hce600BlockStitchEngine.TryCleanupCompletedPooledBlockDatabase(output, workspace, ply);
+    Require(File.Exists(database) && File.Exists(database + "-wal") && File.Exists(database + "-shm") &&
+            skipped.Contains("not verified", StringComparison.OrdinalIgnoreCase),
+        "A block database and its SQLite sidecars must be retained until a canonical georeferenced PLY exists.");
+
+    File.WriteAllText(ply,
+        "ply\nformat ascii 1.0\nelement vertex 3\nproperty double x\nproperty double y\nproperty double z\nend_header\n" +
+        "400000 4700000 100\n400001 4700000 100\n400000 4700001 101\n" +
+        new string(' ', 160), new UTF8Encoding(false));
+    string[] sourceImages = Enumerable.Range(0, 6)
+        .Select(i => Path.Combine(root, "cleanup-frame-" + i.ToString("D2", CultureInfo.InvariantCulture) + ".jpg"))
+        .ToArray();
+    Hce600GeoreferencedBlockCatalog.WriteManifest(workspace, blockKey, sourceImages.Length,
+        new Hce600GeoreferenceResult
+        {
+            Success = true, GeoreferencedPlyPath = ply, MatchedCameraControls = 6,
+            InlierCameraControls = 6, RmsResidual = 0.02, MedianResidual = 0.015,
+            Scale = 1.0, HeightApplied = true, VerticalSignKnown = true,
+            RmsHeightResidual = 0.03, MedianHeightResidual = 0.02
+        }, sourceImages);
+
+    string cleanup = Hce600BlockStitchEngine.CleanupCompletedPooledBlockDatabaseCopies(output, blockId, blockKey);
+    Require(!File.Exists(database) && !File.Exists(database + "-wal") && !File.Exists(database + "-shm"),
+        "After verified georeferenced PLY and QA manifest, only the block-local database and its sidecars may be removed.");
+    Require(File.Exists(ply) && Directory.Exists(sparseMapper) &&
+            File.Exists(Path.Combine(sparseMapper, "images.bin")) &&
+            File.Exists(Path.Combine(sparseMapper, "cameras.bin")) &&
+            File.Exists(Path.Combine(sparseMapper, "points3D.bin")) &&
+            File.Exists(sharedDatabase) && File.Exists(manifest) && Directory.Exists(output),
+        "Successful block DB cleanup must preserve the run, pooled manifest, Global Graph DB, sparse_mapper/0 and verified PLY.");
+    Require(cleanup.Contains("SUCCESS", StringComparison.Ordinal),
+        "Pooled block DB cleanup report must identify successful local cleanup.");
 }
 
 static void TestHce600PooledExecutionLegacyGuard(string root)
