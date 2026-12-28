@@ -135,7 +135,10 @@ namespace ExpertNormCAD.Engines
                 if (existingDepthMaps > 0)
                     onProgress?.Invoke($"OpenMVS Resume: сохранено {existingDepthMaps} готовых/частичных depth*.dmap; повторный запуск не очищает openmvs_local.");
 
-                var densifyArgs = BuildCpuDensifyArguments(scenePath, cpuThreads, algorithm, resolutionLevel);
+                int effectiveResolutionLevel = ResolveDensifyResolutionLevel(resolutionLevel, balancedMode);
+                var densifyArgs = BuildCpuDensifyArguments(scenePath, cpuThreads, algorithm, effectiveResolutionLevel);
+                if (balancedMode && effectiveResolutionLevel == 2)
+                    onProgress?.Invoke("Balanced: DensifyPointCloud --resolution-level 2 (quarter resolution), CPU-only.");
 
                 var densify = RunStage(
                     densifyExe,
@@ -211,6 +214,13 @@ namespace ExpertNormCAD.Engines
         /// Builds arguments for CPU-only OpenMVS runtimes. Never pass --cuda-device:
         /// CPU builds (including the project's v2.4.0 runtime) reject that option.
         /// </summary>
+        public static int ResolveDensifyResolutionLevel(int requestedLevel, bool balancedMode)
+        {
+            if (requestedLevel is < 0 or > 2)
+                throw new ArgumentOutOfRangeException(nameof(requestedLevel), "HCE600 supports resolution levels 0, 1 and 2.");
+            return balancedMode ? 2 : requestedLevel;
+        }
+
         public static IReadOnlyList<string> BuildCpuDensifyArguments(
             string scenePath, int cpuThreads, DenseAlgorithm algorithm = DenseAlgorithm.CpuPatchMatch,
             int resolutionLevel = 1)
@@ -219,8 +229,8 @@ namespace ExpertNormCAD.Engines
                 throw new ArgumentException("Scene path must be non-empty.", nameof(scenePath));
             if (cpuThreads < 1 || cpuThreads > 8)
                 throw new ArgumentOutOfRangeException(nameof(cpuThreads), "HCE600 CPU densification is limited to 1-8 threads; Balanced mode is bounded by the 60% Job Object cap.");
-            if (resolutionLevel is < 0 or > 1)
-                throw new ArgumentOutOfRangeException(nameof(resolutionLevel), "HCE600 supports only the verified UI choices Level 0 and Level 1.");
+            if (resolutionLevel is < 0 or > 2)
+                throw new ArgumentOutOfRangeException(nameof(resolutionLevel), "HCE600 supports verified CPU resolution levels 0, 1 and 2.");
             var args = new List<string>
             {
                 scenePath, "--max-threads",
