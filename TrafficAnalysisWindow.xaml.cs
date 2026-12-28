@@ -827,8 +827,10 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                                 ? "INBOUND" : "OUTBOUND";
                             var pairResult = pairReconciler?.Observe(crossing, normalizedPairDirection)
                                 ?? new TrafficGatePairResult(false, true, "PAIR_NOT_APPLICABLE");
+                            string physicalPassageId = string.IsNullOrWhiteSpace(crossing.PhysicalPassageId)
+                                ? crossing.TrackId : crossing.PhysicalPassageId;
                             var crossingRow = new TrafficCrossingRow(
-                                crossing.TrackId, crossing.GateId, crossing.TimestampSeconds, crossing.Direction.ToString().ToUpperInvariant(),
+                                crossing.TrackId, physicalPassageId, crossing.GateId, crossing.TimestampSeconds, crossing.Direction.ToString().ToUpperInvariant(),
                                 crossing.VehicleLabel, category.ToString(),
                                 classification.AxleStatus == TrafficAxleReviewStatus.NeedsReview ? "NEEDS_REVIEW" : "CONFIRMED",
                                 crossing.Confidence, classification.AxleCount, frame.FrameIndex, item.Box,
@@ -839,11 +841,11 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                             crossingRow.IsCounted = !pairResult.PairConfigured || pairResult.Confirmed;
                             crossingRow.PairStatus = !pairResult.PairConfigured ? "—" : pairResult.Confirmed
                                 ? "Подтверждено парным створом" : "Ожидает второй створ";
-                            string pairRowKey = crossing.GateId + "|" + crossing.TrackId + "|" + normalizedPairDirection;
+                            string pairRowKey = crossing.GateId + "|" + physicalPassageId + "|" + normalizedPairDirection;
                             pairRowsByKey[pairRowKey] = crossingRow;
                             if (pairResult.Confirmed && pairResult.MatchedGateId != null)
                             {
-                                string partnerKey = pairResult.MatchedGateId + "|" + crossing.TrackId + "|" + normalizedPairDirection;
+                                string partnerKey = pairResult.MatchedGateId + "|" + physicalPassageId + "|" + normalizedPairDirection;
                                 if (pairRowsByKey.TryGetValue(partnerKey, out var partnerRow))
                                 {
                                     partnerRow.IsCounted = true;
@@ -871,7 +873,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
                 {
                     if (row.GateId != _pairedGateSettings.PrimaryGateId && row.GateId != _pairedGateSettings.ControlGateId)
                         continue;
-                    if (!pairReconciler.IsConfirmed(row.GateId, row.TrackId, row.PairDirectionKey))
+                    if (!pairReconciler.IsConfirmed(row.GateId, row.TrackId, row.PairDirectionKey, row.PhysicalPassageId))
                     {
                         row.IsCounted = false;
                         row.PairStatus = "Нет подтверждения второго створа · кандидат";
@@ -1442,12 +1444,12 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
 
     private sealed class TrafficCrossingRow
     {
-        public TrafficCrossingRow(string trackId, string gateId, double timestampSeconds, string direction,
+        public TrafficCrossingRow(string trackId, string physicalPassageId, string gateId, double timestampSeconds, string direction,
             string detectorLabel, string category, string reviewStatus, double confidence, int? axleCount,
             long frameIndex, TrafficBoundingBox box, string reviewReason, double axleConfidence, int? suggestedAxleCount,
             double? headwaySeconds, byte[] memoryFingerprint, byte[] memoryCropJpeg, double aspectRatio)
         {
-            TrackId = trackId; GateId = gateId; TimestampSeconds = timestampSeconds; Direction = direction;
+            TrackId = trackId; PhysicalPassageId = physicalPassageId; GateId = gateId; TimestampSeconds = timestampSeconds; Direction = direction;
             DetectorLabel = detectorLabel; Category = category; ReviewStatus = reviewStatus;
             Confidence = confidence; AxleCount = axleCount; FrameIndex = frameIndex; Box = box;
             ReviewReason = reviewReason; AxleConfidence = axleConfidence; SuggestedAxleCount = suggestedAxleCount;
@@ -1460,6 +1462,7 @@ public partial class TrafficAnalysisWindow : System.Windows.Window
         public byte[] MemoryCropJpeg { get; }
         public double AspectRatio { get; }
         public string TrackId { get; }
+        public string PhysicalPassageId { get; }
         public string GateId { get; }
         public string PairDirectionKey { get; set; } = string.Empty;
         public string PairStatus { get; set; } = "—";

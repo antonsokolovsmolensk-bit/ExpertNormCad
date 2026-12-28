@@ -733,6 +733,26 @@ try
             pairReconciler.IsConfirmed("MAIN", "T-25", "INBOUND") &&
             pairReconciler.IsConfirmed("CONTROL", "T-25", "INBOUND"),
         "The paired gate did not confirm the same TrackId and direction within the configured travel window.");
+
+    // A tracker ID switch between paired gates must still confirm the same physical passage.
+    var switchedPairReconciler = new TrafficPairedGateReconciler(
+        new TrafficGatePairSettings("MAIN", "CONTROL", 0.2, 30));
+    var mainWithIdentity = mainPassage with { TrackId = "TRACK-OLD", PhysicalPassageId = "PASSAGE-42" };
+    var controlWithSwitchedId = controlPassage with { TrackId = "TRACK-NEW", PhysicalPassageId = "PASSAGE-42" };
+    Require(!switchedPairReconciler.Observe(mainWithIdentity, "INBOUND").Confirmed,
+        "The first paired event should wait for its partner even with an explicit passage identity.");
+    var switchedPairResult = switchedPairReconciler.Observe(controlWithSwitchedId, "INBOUND");
+    Require(switchedPairResult.Confirmed &&
+            switchedPairReconciler.IsConfirmed("MAIN", "TRACK-OLD", "INBOUND", "PASSAGE-42") &&
+            switchedPairReconciler.IsConfirmed("CONTROL", "TRACK-NEW", "INBOUND", "PASSAGE-42"),
+        "A TrackId switch between paired gates broke physical-passage reconciliation.");
+
+    var separatePassage = controlWithSwitchedId with
+    {
+        TrackId = "TRACK-OTHER", PhysicalPassageId = "PASSAGE-43", TimestampSeconds = 15.1
+    };
+    Require(!switchedPairReconciler.Observe(separatePassage, "INBOUND").Confirmed,
+        "A different physical passage must not inherit another vehicle's paired-gate confirmation.");
     var unpairedPassage = mainPassage with { TrackId = "T-249", TimestampSeconds = 25 };
     pairReconciler.Observe(unpairedPassage, "OUTBOUND");
     Require(pairReconciler.Complete().Count == 1 &&

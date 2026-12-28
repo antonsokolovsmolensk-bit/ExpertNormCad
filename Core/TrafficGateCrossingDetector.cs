@@ -126,7 +126,8 @@ public sealed class TrafficGateCrossingDetector
             speed,
             track.ClassId,
             track.Label,
-            track.Confidence);
+            track.Confidence,
+            previous.PhysicalId);
     }
 
     private TrackGateState? FindContinuation(string gateId, TrafficTrackedObject track, double timestampSeconds)
@@ -249,4 +250,5 @@ public sealed record TrafficGateCrossingEvent(
     double SpeedPixelsPerSecond,
     int ClassId,
     string VehicleLabel,
-    double Confidence);
+    double Confidence,
+    string? PhysicalPassageId = null);

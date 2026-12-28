@@ -6,8 +6,9 @@ namespace ExpertNormCAD.Core;
 
 /// <summary>
 /// Cross-checks a primary traffic gate against a paired control gate. Only the same
-/// tracker identity and normalized travel direction can confirm a passage. Unmatched
-/// events remain review candidates and are not counted automatically.
+/// physical passage identity and normalized travel direction can confirm a passage.
+/// A TrackId change can therefore be bridged when the per-gate detector has preserved
+/// the same physical passage identity. Unmatched events remain review candidates.
 /// </summary>
 public sealed record TrafficGatePairSettings(string PrimaryGateId, string ControlGateId,
     double MinimumTravelSeconds = 0.20, double MaximumTravelSeconds = 60.0);
@@ -42,8 +43,9 @@ public sealed class TrafficPairedGateReconciler
         if (string.IsNullOrWhiteSpace(normalizedDirection))
             throw new ArgumentException("Нормализованное направление обязательно.", nameof(normalizedDirection));
 
-        string key = crossing.TrackId + "|" + normalizedDirection;
-        string ownEventKey = EventKey(crossing.GateId, crossing.TrackId, normalizedDirection);
+        string passageIdentity = PassageIdentity(crossing);
+        string key = passageIdentity + "|" + normalizedDirection;
+        string ownEventKey = EventKey(crossing.GateId, passageIdentity, normalizedDirection);
         if (_confirmed.Contains(ownEventKey))
             return new TrafficGatePairResult(true, true, "PAIR_CONFIRMED");
 
@@ -52,7 +54,7 @@ public sealed class TrafficPairedGateReconciler
         if (_pending.TryGetValue(key, out var events))
         {
             PendingPassage? partner = events
-                .Where(x => x.Event.GateId == partnerGate && !_confirmed.Contains(EventKey(x.Event.GateId, x.Event.TrackId, x.Direction)))
+                .Where(x => x.Event.GateId == partnerGate && !_confirmed.Contains(EventKey(x.Event.GateId, PassageIdentity(x.Event), x.Direction)))
                 .Where(x => Math.Abs(crossing.TimestampSeconds - x.Event.TimestampSeconds) >= _settings.MinimumTravelSeconds &&
                             Math.Abs(crossing.TimestampSeconds - x.Event.TimestampSeconds) <= _settings.MaximumTravelSeconds)
                 .OrderBy(x => Math.Abs(crossing.TimestampSeconds - x.Event.TimestampSeconds))
@@ -60,7 +62,7 @@ public sealed class TrafficPairedGateReconciler
             if (partner != null)
             {
                 _confirmed.Add(ownEventKey);
-                _confirmed.Add(EventKey(partner.Event.GateId, partner.Event.TrackId, partner.Direction));
+                _confirmed.Add(EventKey(partner.Event.GateId, PassageIdentity(partner.Event), partner.Direction));
                 return new TrafficGatePairResult(true, true, "PAIR_CONFIRMED", partnerGate);
             }
         }
@@ -80,18 +82,24 @@ public sealed class TrafficPairedGateReconciler
         foreach (var events in _pending.Values)
         foreach (var passage in events)
         {
-            string eventKey = EventKey(passage.Event.GateId, passage.Event.TrackId, passage.Direction);
+            string eventKey = EventKey(passage.Event.GateId, PassageIdentity(passage.Event), passage.Direction);
             if (!_confirmed.Contains(eventKey))
                 result.Add(new TrafficGatePairResult(true, false, "MISSING_PAIRED_GATE"));
         }
         return result;
     }
 
-    public bool IsConfirmed(string gateId, string trackId, string normalizedDirection) =>
-        _confirmed.Contains(EventKey(gateId, trackId, normalizedDirection));
+    public bool IsConfirmed(string gateId, string trackId, string normalizedDirection,
+        string? physicalPassageId = null) =>
+        _confirmed.Contains(EventKey(gateId,
+            string.IsNullOrWhiteSpace(physicalPassageId) ? trackId : physicalPassageId,
+            normalizedDirection));
 
-    private static string EventKey(string gateId, string trackId, string direction) =>
-        gateId + "|" + trackId + "|" + direction;
+    private static string PassageIdentity(TrafficGateCrossingEvent crossing) =>
+        string.IsNullOrWhiteSpace(crossing.PhysicalPassageId) ? crossing.TrackId : crossing.PhysicalPassageId;
+
+    private static string EventKey(string gateId, string passageIdentity, string direction) =>
+        gateId + "|" + passageIdentity + "|" + direction;
 
     private sealed record PendingPassage(TrafficGateCrossingEvent Event, string Direction);
 }
