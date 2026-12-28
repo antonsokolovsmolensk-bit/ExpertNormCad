@@ -1310,15 +1310,10 @@ public static partial class Hce600BlockStitchEngine
                             {
                                 if (!ShouldUseSparsePlyFallback(densePlyReady, reprojectionQuality?.MeanReprojectionErrorPx))
                                     throw new InvalidOperationException("OpenMVS не сформировал плотное облако; sparse PLY fallback разрешён только при mean reprojection <1 px. " + localDense.Message);
-                                string fallbackDirectory = Path.Combine(workspace,
-                                    "sparse_fallback_ply_" + DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture));
-                                Directory.CreateDirectory(fallbackDirectory);
-                                await Run(colmap, new[]
-                                {
-                                    "model_converter", "--input_path", selectedModel,
-                                    "--output_path", fallbackDirectory, "--output_type", "PLY"
-                                }, workspace, token, "POOLED", blockNumber, "pooled_sparse_fallback_model_converter_ply", progress);
-                                string fallbackPly = Path.Combine(fallbackDirectory, "points3D.ply");
+                                string fallbackPly = Path.Combine(workspace,
+                                    "sparse_fallback_ply_" + DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture) + ".ply");
+                                await Run(colmap, BuildSparsePlyExportArguments(selectedModel, fallbackPly),
+                                    workspace, token, "POOLED", blockNumber, "pooled_sparse_fallback_model_converter_ply", progress);
                                 if (!GroundOpenMvsCpuDenseEngine.TryReadPlyHeader(fallbackPly,
                                     out long fallbackVertices, out _, out string fallbackPlyError) || fallbackVertices < 1)
                                     throw new InvalidDataException("COLMAP sparse PLY fallback is invalid: " + fallbackPlyError);
@@ -1543,15 +1538,10 @@ public static partial class Hce600BlockStitchEngine
                 string finalDensePlyPath;
                 if (groundRelativeMapper && usedSparseFallback && requiresFilteredDenseRebuild)
                 {
-                    string filteredFallbackDirectory = Path.Combine(workspace,
-                        "sparse_filtered_fallback_ply_" + DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture));
-                    Directory.CreateDirectory(filteredFallbackDirectory);
-                    await Run(colmap, new[]
-                    {
-                        "model_converter", "--input_path", selectedModel,
-                        "--output_path", filteredFallbackDirectory, "--output_type", "PLY"
-                    }, workspace, token, "POOLED", blockNumber, "pooled_filtered_sparse_fallback_model_converter_ply", progress);
-                    string filteredFallbackPly = Path.Combine(filteredFallbackDirectory, "points3D.ply");
+                    string filteredFallbackPly = Path.Combine(workspace,
+                        "sparse_filtered_fallback_ply_" + DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture) + ".ply");
+                    await Run(colmap, BuildSparsePlyExportArguments(selectedModel, filteredFallbackPly),
+                        workspace, token, "POOLED", blockNumber, "pooled_filtered_sparse_fallback_model_converter_ply", progress);
                     if (!GroundOpenMvsCpuDenseEngine.TryReadPlyHeader(filteredFallbackPly,
                         out long filteredFallbackVertices, out _, out string filteredFallbackError) || filteredFallbackVertices < 1)
                         throw new InvalidDataException("Filtered sparse PLY fallback is invalid: " + filteredFallbackError);
@@ -1772,6 +1762,16 @@ public static partial class Hce600BlockStitchEngine
         }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false), token);
         progress?.Report($"Pooled processing finished: {completed} completed, {skipped} skipped, {failed} failed/needs-review.");
         return string.Join(Environment.NewLine, report) + Environment.NewLine + "Report: " + reportPath;
+    }
+
+    public static IReadOnlyList<string> BuildSparsePlyExportArguments(string inputModel, string outputPly)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(inputModel);
+        ArgumentException.ThrowIfNullOrWhiteSpace(outputPly);
+        if (!string.Equals(Path.GetExtension(outputPly), ".ply", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("COLMAP PLY export requires a full .ply output file path.", nameof(outputPly));
+        return new[] { "model_converter", "--input_path", inputModel,
+            "--output_path", outputPly, "--output_type", "PLY" };
     }
 
     public static bool CanResumeFromSavedMapper(bool hasReusableBlockDatabase,
