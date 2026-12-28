@@ -660,7 +660,7 @@ public static partial class Hce600BlockStitchEngine
                         blockPlan.Key, "Не удалось получить индивидуальную оценку всех камер; сохранено только для обзора.",
                         "LOCAL_ENH_CAMERA_QA_UNAVAILABLE", inspection.InlierCameraControls,
                         inspection.HorizontalRms, inspection.VerticalRms);
-                    Hce600ReadyPlyCatalog.PublishBlockProduct(outputRoot, blockNumber,
+                    Hce600ReadyPlyCatalog.PublishBlockProduct(Hce600ReadyPlyCatalog.ResolveObjectResultsRoot(outputRoot), blockNumber,
                         Hce600ReadyPlyCatalog.ProductKind.OverviewLocal, overviewProduct);
                     Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key, "OVERVIEW",
                         "OVERVIEW_ONLY: Только для обзорности; инженерный DTM не формировался. Product=" + overviewProduct);
@@ -871,7 +871,7 @@ public static partial class Hce600BlockStitchEngine
                                 "Georeference-only repair failed; preserved dense cloud is unregistered/local COLMAP geometry.",
                                 "COLMAP_LOCAL_UNREGISTERED", 0, double.NaN, double.NaN);
                         if (!string.IsNullOrWhiteSpace(repairOverviewProduct))
-                            Hce600ReadyPlyCatalog.PublishBlockProduct(outputRoot, blockNumber,
+                            Hce600ReadyPlyCatalog.PublishBlockProduct(Hce600ReadyPlyCatalog.ResolveObjectResultsRoot(outputRoot), blockNumber,
                                 Hce600ReadyPlyCatalog.ProductKind.OverviewLocal, repairOverviewProduct);
                         Hce600PooledManifestStore.UpdateBlockState(outputRoot, blockPlan.Key,
                             "NEEDS_REVIEW", "OVERVIEW_ONLY: Только для обзорности; georeference-only repair failed. Product=" + repairOverviewProduct + ". " + repairError.Message);
@@ -889,7 +889,7 @@ public static partial class Hce600BlockStitchEngine
                         string overviewProduct = Hce600PooledOverviewLayer.Save(resultsRoot, existingDenseArtifact, blockNumber, blockPlan.Key,
                             "Existing dense cloud is available, but georeference-only repair prerequisites or a valid QA manifest are missing.",
                             "COLMAP_LOCAL_UNREGISTERED", 0, double.NaN, double.NaN);
-                        Hce600ReadyPlyCatalog.PublishBlockProduct(outputRoot, blockNumber,
+                        Hce600ReadyPlyCatalog.PublishBlockProduct(Hce600ReadyPlyCatalog.ResolveObjectResultsRoot(outputRoot), blockNumber,
                             Hce600ReadyPlyCatalog.ProductKind.OverviewLocal, overviewProduct);
                         report.Add($"[{blockNumber}/{executionBlocks.Count}] {blockPlan.Key}: OVERVIEW_ONLY (Только для обзорности) physically preserved; product={overviewProduct}; georeference repair prerequisites unavailable.");
                     }
@@ -1632,7 +1632,7 @@ public static partial class Hce600BlockStitchEngine
                                 "Требуется независимая посадка по опорным точкам / реперам. " + ex.Message);
                             anchorCandidateSaved = true;
                             anchorCandidateProductPath = anchorCandidate;
-                            Hce600ReadyPlyCatalog.PublishBlockProduct(outputRoot, blockNumber,
+                            Hce600ReadyPlyCatalog.PublishBlockProduct(Hce600ReadyPlyCatalog.ResolveObjectResultsRoot(outputRoot), blockNumber,
                                 Hce600ReadyPlyCatalog.ProductKind.AnchorCandidate, anchorCandidate);
                             report.Add($"[{blockNumber}/{executionBlocks.Count}] ANCHOR_CANDIDATE saved: {anchorCandidate}; mean reprojection={meanReprojection:F3} px; registered={registeredImagesForRecovery}; RTK controls={blockControls.Count}; not eligible for engineering DTM.");
                         }
@@ -1642,7 +1642,7 @@ public static partial class Hce600BlockStitchEngine
                                 "Dense reconstruction preserved but E/N/H georeference/engineering QA did not pass; only for visual overview.",
                                 "COLMAP_LOCAL_UNREGISTERED", 0, double.NaN, double.NaN);
                             overviewOnlySaved = true;
-                            Hce600ReadyPlyCatalog.PublishBlockProduct(outputRoot, blockNumber,
+                            Hce600ReadyPlyCatalog.PublishBlockProduct(Hce600ReadyPlyCatalog.ResolveObjectResultsRoot(outputRoot), blockNumber,
                                 Hce600ReadyPlyCatalog.ProductKind.OverviewLocal, overviewOnlyProductPath);
                             report.Add($"[{blockNumber}/{executionBlocks.Count}] OVERVIEW_ONLY saved: Только для обзорности; product={overviewOnlyProductPath}.");
                         }
