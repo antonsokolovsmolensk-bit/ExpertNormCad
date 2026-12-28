@@ -2662,3 +2662,11 @@ The final georeferenced WORKING subset is now written per block as `WORKING/bloc
 
 
 - Windows CI first pass built the application successfully and passed the raster-preservation regression plus OpenMVS/COLMAP CPU runtime smoke checks. HCE600 regression then exposed one legacy assertion in `TestGroundOpenMvsCpuArguments` that still expected the pooled dense argument builder to reject 3 threads under the old 2-thread ceiling. Updated that stale assertion to verify rejection above the new eight-thread Balanced ceiling; the selected-block legacy runner remains independently pinned to two threads. Re-running Windows CI on the corrected exact package commit.
+
+
+## 2026-12-28 — Traffic: восстановление опорного ракурса камеры
+
+- Проверена причина потери исходной привязки: TrafficCameraMotionStabilizer.Update безусловно заменял _previousGray и _previousFeatures даже после BACKGROUND_MOTION_NOT_CONFIDENT / CAMERA_MOTION_OUTSIDE_SAFE_LIMITS. После этого исходный фон больше не участвовал в сопоставлении.
+- Исправлено: reference обновляется только после принятой оценки движения (estimate.Applied == true). При потере фоновых признаков или недопустимом скачке сохраняется последняя доверенная опора.
+- Добавлен синтетический регрессионный сценарий: исходный дорожный кадр → поворот камеры на 45° (отклоняется) → возврат к исходному кадру (опорные признаки повторно находятся, преобразование близко к Identity).
+- Это восстановление reference, а не полноценная компенсация большого поворота в реальном времени. Временные дорожные линии, геометрия дороги при панорамировании и реальная видеоприёмка остаются следующими этапами.

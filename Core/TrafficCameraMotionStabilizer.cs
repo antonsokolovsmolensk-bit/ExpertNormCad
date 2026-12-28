@@ -92,7 +92,12 @@ public sealed class TrafficCameraMotionStabilizer : IDisposable
         }
 
         var estimate = EstimateSimilarity(from, to, gray.Width, gray.Height);
-        ReplacePrevious(gray, currentFeatures);
+        // Keep the last trusted background keyframe when tracking is lost or the
+        // apparent motion is outside the safe envelope. Replacing it with an
+        // unverified frame makes a temporary pan permanent and prevents reacquisition
+        // when the camera returns to the original view.
+        if (estimate.Applied)
+            ReplacePrevious(gray, currentFeatures);
         return estimate;
     }
 

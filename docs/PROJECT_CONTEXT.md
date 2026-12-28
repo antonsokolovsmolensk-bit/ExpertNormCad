@@ -10484,3 +10484,11 @@ The pooled engine preserves all three categories as separate outputs. A failed R
 - Regression tests cover active CPU, file and IO-write activity preventing false watchdog termination; true-idle and overall-timeout termination; Balanced thread selection and `--max-threads 6`; and preservation/inventory of the existing COLMAP/OpenMVS Resume artifacts. Windows CI is required on the final package commit before publishing a control prerelease.
 
 - Watchdog fingerprinting excludes the application's own periodic `logs/` directory to avoid self-generated samples masking a stalled external process. Native OpenMVS logs written in the working-directory root and generated depth/mesh/texture files remain monitored.
+
+
+## Traffic anchor recovery — trusted camera reference retention (28.12.2026)
+
+- TrafficCameraMotionStabilizer no longer replaces its reference grayscale frame and stationary-feature set after an untrusted motion estimate. The last accepted background frame remains the recovery anchor when optical flow loses features or the estimated motion exceeds the safe transform envelope.
+- A subsequent return to the original camera view can therefore reacquire the original stationary features instead of comparing against a frame captured during the pan. Accepted frame-to-frame transforms continue to advance the trusted reference normally.
+- The 45-degree synthetic pan/return regression verifies that the large rotation is rejected and the original view can be reacquired. This does not claim compensation while the camera is outside the safe motion envelope; temporary road-plane beams during the pan and real-video validation remain open work.
+- Scope is limited to Traffic. HCE600 processing data, pooled queues, main, and stable v1.10.56 are untouched.

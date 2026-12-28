@@ -667,6 +667,26 @@ try
         var gateAfter = motion.Transform.Apply(gateBefore);
         Require(Math.Abs(gateAfter.Y1 - 144) < 3.0 && Math.Abs(gateAfter.Y2 - 144) < 3.0,
             "The traffic gate was not translated with the background when the camera shifted.");
+
+        // A large pan/rotation must not overwrite the last trusted anchor frame.
+        // When the camera returns, the original stationary road features must be
+        // reacquired so the stored gate can resume its original reference.
+        using var rotatedRoad = new Mat();
+        using var rotationMatrix = Cv2.GetRotationMatrix2D(
+            new Point2f(roadFrame.Width / 2f, roadFrame.Height / 2f), 45.0, 1.0);
+        Cv2.WarpAffine(roadFrame, rotatedRoad, rotationMatrix, roadFrame.Size());
+        using var returnStabilizer = new TrafficCameraMotionStabilizer();
+        var returnInitialized = returnStabilizer.Update(roadFrame);
+        var largePan = returnStabilizer.Update(rotatedRoad);
+        Require(!returnInitialized.Applied && !largePan.Applied,
+            "A 45-degree camera pan must not be accepted as a safe gate transform.");
+        var reacquired = returnStabilizer.Update(roadFrame);
+        Require(reacquired.Applied &&
+                Math.Abs(reacquired.Transform.M00 - 1.0) < 0.03 &&
+                Math.Abs(reacquired.Transform.M11 - 1.0) < 0.03 &&
+                Math.Abs(reacquired.Transform.M02) < 3.0 &&
+                Math.Abs(reacquired.Transform.M12) < 3.0,
+            "The stabilizer lost its trusted anchor and could not reacquire the original view after the camera returned.");
     }
 
     var stabilizedGateDetector = new TrafficGateCrossingDetector(hysteresisPixels: 1, minimumSpeedPixelsPerSecond: 0.1);
