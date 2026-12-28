@@ -145,11 +145,19 @@ public sealed class TrafficCameraMotionStabilizer : IDisposable
 
         // A valid plane transform must map the observed road ROI continuously: no
         // horizon singularity through the ROI, no reflection, and no explosive scale.
-        var roi = new[]
+        var roiSource = new[]
         {
-            transform.Apply(0, roadTop), transform.Apply(width - 1, roadTop),
-            transform.Apply(width - 1, height - 1), transform.Apply(0, height - 1)
+            (X: 0.0, Y: (double)roadTop), (X: (double)(width - 1), Y: roadTop),
+            (X: (double)(width - 1), Y: height - 1), (X: 0.0, Y: height - 1)
         };
+        double[] denominators = roiSource.Select(p =>
+            transform.M20 * p.X + transform.M21 * p.Y + transform.M22).ToArray();
+        if (denominators.Any(d => !double.IsFinite(d) || Math.Abs(d) < 1e-6) ||
+            denominators.Any(d => Math.Sign(d) != Math.Sign(denominators[0])))
+            return new TrafficCameraMotionEstimate(TrafficProjectiveTransform.Identity, false,
+                count, inliers, 0, 0, "ROAD_PLANE_HORIZON_CROSSES_ROI");
+
+        var roi = roiSource.Select(p => transform.Apply(p.X, p.Y)).ToArray();
         if (roi.Any(p => !double.IsFinite(p.X) || !double.IsFinite(p.Y) ||
                          p.X < -width * 0.75 || p.X > width * 1.75 ||
                          p.Y < -height * 0.75 || p.Y > height * 1.75))
@@ -159,7 +167,7 @@ public sealed class TrafficCameraMotionStabilizer : IDisposable
         double area = 0;
         for (int i = 0; i < roi.Length; i++)
             area += roi[i].X * roi[(i + 1) % roi.Length].Y - roi[(i + 1) % roi.Length].X * roi[i].Y;
-        if (!double.IsFinite(area) || Math.Abs(area) < width * (height - roadTop) * 0.12)
+        if (!double.IsFinite(area) || area < width * (height - roadTop) * 0.12)
             return new TrafficCameraMotionEstimate(TrafficProjectiveTransform.Identity, false,
                 count, inliers, 0, 0, "ROAD_PLANE_PROJECTION_DEGENERATE");
 
@@ -193,8 +201,6 @@ public sealed class TrafficCameraMotionStabilizer : IDisposable
         Reset();
         _disposed = true;
     }
-}
-
 }
 
 public readonly record struct TrafficProjectiveTransform(
