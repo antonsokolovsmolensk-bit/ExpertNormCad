@@ -4442,7 +4442,7 @@ end_header
 
     var primaryCamera = new Hce600CameraAccuracy(
         "primary_0001.jpg", 1398730.62, 365372.77, 28.08,
-        0.0099, 0.0105, true, false, false);
+        0.0099, 0.0105, true, true, false);
     string working = Path.Combine(root, "direct-sim3-zones", "WORKING", "scene_dense_georef.ply");
     string overview = Path.Combine(root, "direct-sim3-zones", "OVERVIEW", "scene_dense_overview.ply");
 
