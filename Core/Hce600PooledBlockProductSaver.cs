@@ -40,7 +40,7 @@ public static class Hce600PooledBlockProductSaver
             throw new InvalidDataException("Camera-zoned product callbacks are required.");
 
         static string NormalizeColmapName(string value) =>
-            (value ?? string.Empty).Replace('\\\\', '/').TrimStart('/');
+            (value ?? string.Empty).Replace('\\', '/').TrimStart('/');
 
         var safePrimaryColmapNames = primaryColmapNames ?? Array.Empty<string>();
         var primaryNameSet = safePrimaryColmapNames
