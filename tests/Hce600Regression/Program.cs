@@ -80,6 +80,7 @@ try
     TestHce600RtkResidualPolicy(root);
     TestHce600PooledFrameNamespace(root);
     TestHce600PooledGeoreferenceEndToEnd(root);
+    TestHce600RansacSim3(root);
     TestHce600PooledZoneSplitter(root);
     TestHce600PooledFrameIntake(root);
     TestHce600Pooled26TaskIntake(root);
@@ -2477,6 +2478,42 @@ static void TestHce600MapperArguments()
         "Mapper thread cap must preserve lower resource profiles.");
 }
 
+static void TestHce600RansacSim3(string root)
+{
+    string dir=Path.Combine(root,"ransac-sim3");Directory.CreateDirectory(dir);
+    string images=Path.Combine(dir,"images.txt"),refs=Path.Combine(dir,"HCE600_MODEL_ALIGNER_REFERENCE_IMAGES.txt");
+    var local=new (double X,double Y,double Z)[]{
+        (0,0,0),(12,0,1),(0,14,2),(12,14,3),(5,4,8),(18,7,5),(3,20,6),(17,19,9),(9,11,12)
+    };
+    double angle=0.37,scale=1.35,cs=Math.Cos(angle),sn=Math.Sin(angle),tx=500000,ty=6900000,tz=42;
+    var imageLines=new List<string>();var refLines=new List<string>();
+    for(int i=0;i<local.Length;i++){
+        var p=local[i];double e=scale*(cs*p.X-sn*p.Y)+tx,n=scale*(sn*p.X+cs*p.Y)+ty,h=scale*p.Z+tz;
+        if(i==8)e+=87.086407;
+        string name=$"frame_{i:D3}.jpg";
+        refLines.Add($"{name} {e.ToString("R",CultureInfo.InvariantCulture)} {n.ToString("R",CultureInfo.InvariantCulture)} {h.ToString("R",CultureInfo.InvariantCulture)}");
+        imageLines.Add($"{i+1} 1 0 0 0 {-p.X.ToString("R",CultureInfo.InvariantCulture)} {-p.Y.ToString("R",CultureInfo.InvariantCulture)} {-p.Z.ToString("R",CultureInfo.InvariantCulture)} 1 {name}");
+        imageLines.Add("");
+    }
+    File.WriteAllLines(images,imageLines);File.WriteAllLines(refs,refLines);
+    File.WriteAllText(Path.Combine(dir,"cameras.txt"),"1 PINHOLE 640 480 500 500 320 240\n");
+    File.WriteAllText(Path.Combine(dir,"points3D.txt"),"1 1 2 3 255 255 255 0.1 1 0 0\n");
+    var fit=Hce600RansacSim3.FitFromFiles(images,refs);
+    Require(fit.InlierImageNames.Count==8 && fit.InlierImageNames.All(x=>x!="frame_008.jpg"),
+        "RANSAC Sim3 must reject the 87 m RTK camera outlier and retain eight clean camera centres.");
+    Require(Math.Abs(fit.Scale-scale)<1e-5 && fit.RmsPlanMeters<0.01 && fit.RmsHeightMeters<0.01,
+        "Umeyama SVD must recover the known 3D Sim3 to centimetre precision.");
+    string transformed=Path.Combine(dir,"aligned_txt");
+    Hce600RansacSim3.TransformColmapTextModel(dir,transformed,fit);
+    var aligned=Hce600ColmapGeoreference.ReadRegisteredCameraCenters(Path.Combine(transformed,"images.txt"));
+    Require(aligned.Count==9 && aligned.Where(x=>x.ImageName!="frame_008.jpg").All(x=>double.IsFinite(x.X)&&double.IsFinite(x.Y)&&double.IsFinite(x.Z)),
+        "C# Sim3 must transform COLMAP camera poses without invoking model_aligner.");
+    string csv=Path.Combine(dir,"rtk_camera_residuals.csv"),json=Path.Combine(dir,"rtk_camera_residuals.json");
+    Hce600RansacSim3.WriteResidualReports(Path.Combine(transformed,"images.txt"),refs,csv,json,fit);
+    Require(File.Exists(csv)&&File.Exists(json)&&File.ReadAllText(csv).Contains("REJECT"),
+        "Sim3 must emit CSV/JSON residual reports and identify the gross camera outlier as REJECT.");
+}
+
 static void TestGroundOpenMvsNestedUndistortedImages(string root)
 {
     string workspace = Path.Combine(root, "путь-с-кириллицей", "colmap-dense-nested");
@@ -2497,12 +2534,15 @@ static void TestGroundOpenMvsCpuArguments()
         @"C:\\work\\scene.mvs", 2);
     Require(args.SequenceEqual(new[] { @"C:\\work\\scene.mvs", "--max-threads", "2", "--resolution-level", "1" }),
         "CPU OpenMVS arguments must preserve the pinned OpenMVS default Level 1 for backward compatibility and retain the two-thread limit.");
-    var half = ExpertNormCAD.Engines.GroundOpenMvsCpuDenseEngine.BuildCpuDensifyArguments(
-        @"C:\\work\\scene.mvs", 2, ExpertNormCAD.Engines.GroundOpenMvsCpuDenseEngine.DenseAlgorithm.CpuPatchMatch, 1);
-    Require(half.Contains("--resolution-level") && half[Array.IndexOf(half.ToArray(), "--resolution-level") + 1] == "1",
-        "OpenMVS Level 1 must be an explicit opt-in half-resolution setting.");
+    var level2 = ExpertNormCAD.Engines.GroundOpenMvsCpuDenseEngine.BuildCpuDensifyArguments(
+        @"C:\\work\\scene.mvs", 6, ExpertNormCAD.Engines.GroundOpenMvsCpuDenseEngine.DenseAlgorithm.CpuPatchMatch, 2);
+    Require(level2.Contains("--resolution-level") && level2[Array.IndexOf(level2.ToArray(), "--resolution-level") + 1] == "2",
+        "OpenMVS Level 2 must be supported for Balanced CPU densification.");
+    Require(ExpertNormCAD.Engines.GroundOpenMvsCpuDenseEngine.ResolveDensifyResolutionLevel(1, true) == 2 &&
+            ExpertNormCAD.Engines.GroundOpenMvsCpuDenseEngine.ResolveDensifyResolutionLevel(1, false) == 1,
+        "Balanced mode must promote DensifyPointCloud to quarter-resolution while conservative mode keeps its requested level.");
     bool invalidLevelRejected = false;
-    try { ExpertNormCAD.Engines.GroundOpenMvsCpuDenseEngine.BuildCpuDensifyArguments("scene.mvs", 2, resolutionLevel: 2); }
+    try { ExpertNormCAD.Engines.GroundOpenMvsCpuDenseEngine.BuildCpuDensifyArguments("scene.mvs", 2, resolutionLevel: 3); }
     catch (ArgumentOutOfRangeException) { invalidLevelRejected = true; }
     Require(invalidLevelRejected, "Unsupported resolution levels must be rejected before starting OpenMVS.");
     Require(!args.Contains("--cuda-device", StringComparer.OrdinalIgnoreCase),
@@ -2564,17 +2604,10 @@ static void TestHce600SelectedBlockRunnerArguments()
         "database.db", "images", "sparse", 4, usePosePriors: false);
     Require(pooledFallback.SequenceEqual(pooledMapper),
         "GroundHce600 must not switch back to a pose-prior path for mapper fallback.");
-    var pooledAligner = Hce600BlockStitchEngine.BuildPooledModelAlignerArguments(
-        "sparse", "aligned", "references.txt", "sim3.txt");
-    string AlignerArg(string name) => pooledAligner[Array.IndexOf(pooledAligner.ToArray(), name) + 1];
-    Require(pooledAligner[0] == "model_aligner" &&
-        AlignerArg("--ref_is_gps") == "0" &&
-        AlignerArg("--alignment_type") == "custom" &&
-        AlignerArg("--alignment_max_error") == "1.0" &&
-        AlignerArg("--min_common_images") == "6" &&
-        !pooledAligner.Contains("--estimate_scale") &&
-        AlignerArg("--transform_path") == "sim3.txt",
-        "Pooled model_aligner must RANSAC-align Cartesian local E/N/H camera centers and estimate a full Sim3.");
+    Require(Hce600RansacSim3.MinimumInliers == 6 &&
+        Hce600RansacSim3.InlierPlanThresholdMeters == 0.10 &&
+        Hce600RansacSim3.InlierHeightThresholdMeters == 0.10,
+        "Pooled alignment must use C# RANSAC/Umeyama with six cameras and 10 cm plan/height inliers.");
     var uavPooledMapper = Hce600BlockStitchEngine.BuildPooledPosePriorMappingArguments(
         "database.db", "images", "sparse", 4, captureProfile: Hce600CaptureProfile.UavDrone);
     string UavPooledArg(string name) => uavPooledMapper[Array.IndexOf(uavPooledMapper.ToArray(), name) + 1];
