@@ -1557,7 +1557,7 @@ After COLMAP `model_aligner` performs Sim3, keep the full aligned model in `spar
 When starting pooled auto-processing in Resume mode, the application first loads the existing `pooled-queue-state.v2.json` and resolves the saved `POOLED_BLOCKS` workspace, then fills the visible block list with stable identifiers, Primary/Context counts and saved statuses before any expensive processing begins. This preflight is read-only and must not rewrite the manifest or workspaces.
 
 
-Resume inspection recognizes `sparse_aligned_full` and `sparse_openmvs_filtered` even after the disposable block database has been removed. The cleanup pass may remove DB copies from older versioned run workspaces for the same BlockKey only when each workspace independently passes georeferenced PLY/QA manifest inspection. Skipped manifest states are shown as `Пропущен` in the block list.
+Resume inspection recognizes `sparse_aligned_full` and `sparse_openmvs_filtered` even after the disposable database has been removed from the canonical `POOLED_BLOCKS/<BlockId>` workspace. Versioned `<BlockId>_RUN_*` workspaces and backups are never eligible for cleanup; their database and sidecars remain intact. Skipped manifest states are shown as `Пропущен` in the block list.
 
 
 ## Traffic / ПОС-АД — классификация, осность и память подтверждённых примеров (27.12.2026)
