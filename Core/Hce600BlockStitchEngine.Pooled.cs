@@ -1396,23 +1396,22 @@ public static partial class Hce600BlockStitchEngine
                     else
                     {
                         string alignedBuild = Path.Combine(workspace, "sparse_aligned_full_BUILD");
-                        string alignedText = Path.Combine(workspace, "sparse_aligned_full_TXT_BUILD");
                         if (Directory.Exists(alignedBuild))
                             Hce600BlockFileMutation.ExecuteWithAttributeResetRetry(
                                 () => Directory.Delete(alignedBuild, recursive: true), alignedBuild);
-                        if (Directory.Exists(alignedText))
-                            Hce600BlockFileMutation.ExecuteWithAttributeResetRetry(
-                                () => Directory.Delete(alignedText, recursive: true), alignedText);
-                        Hce600RansacSim3.TransformColmapTextModel(preAlignTxt, alignedText, sim3Fit);
-                        await Run(colmap, new[]
-                        {
-                            "model_converter", "--input_path", alignedText,
-                            "--output_path", alignedBuild, "--output_type", "BIN"
-                        }, workspace, token, "POOLED", blockNumber, "pooled_csharp_sim3_model_converter", progress);
+
+                        // Transform the original binary model in C#: preserve every 2D observation
+                        // and 3D track verbatim. Never serialize long images.txt tracks and feed
+                        // them back through COLMAP model_converter (the TXT -> BIN path can crash).
+                        var binaryTransform = Hce600ColmapBinarySim3.TransformModel(
+                            selectedModel, alignedBuild, sim3Fit);
                         if (!File.Exists(Path.Combine(alignedBuild, "images.bin")) ||
                             !File.Exists(Path.Combine(alignedBuild, "cameras.bin")) ||
                             !File.Exists(Path.Combine(alignedBuild, "points3D.bin")))
-                            throw new InvalidDataException("C# RANSAC Sim3 + COLMAP model_converter не создали полную sparse-модель.");
+                            throw new InvalidDataException("C# binary Sim3 transform did not create a complete sparse model.");
+                        report.Add($"  C# binary Sim3: cameras={binaryTransform.Cameras}; images={binaryTransform.Images}; " +
+                            $"2D observations preserved={binaryTransform.Observations}; 3D points={binaryTransform.Points3D}; " +
+                            $"track elements preserved={binaryTransform.TrackElements}; no TXT->BIN converter invoked.");
                         File.WriteAllText(Path.Combine(alignedBuild, "HCE600_SPARSE_ALIGNED_FULL.meta.json"),
                             System.Text.Json.JsonSerializer.Serialize(new
                             {
@@ -1434,7 +1433,6 @@ public static partial class Hce600BlockStitchEngine
                             new UTF8Encoding(false));
                         Directory.Move(alignedBuild, alignedModel);
                         report.Add("  sparse_aligned_full: C# RANSAC + Umeyama SVD Sim3 model committed; COLMAP model_aligner was not invoked.");
-                        try { if (Directory.Exists(alignedText)) Directory.Delete(alignedText, true); } catch { }
                     }
                     selectedModel = alignedModel;
                     report.Add($"  C# RANSAC + Umeyama SVD Sim3: reference cameras={alignerReferenceCount}; inliers={sim3Fit.InlierImageNames.Count}; RMS plan={sim3Fit.RmsPlanMeters:F4} m; RMS height={sim3Fit.RmsHeightMeters:F4} m; threshold=0.10 m; transform={alignerTransform}.");

@@ -81,6 +81,7 @@ try
     TestHce600PooledFrameNamespace(root);
     TestHce600PooledGeoreferenceEndToEnd(root);
     TestHce600RansacSim3(root);
+    TestHce600ColmapBinarySim3(root);
     TestHce600PooledZoneSplitter(root);
     TestHce600PooledFrameIntake(root);
     TestHce600Pooled26TaskIntake(root);
@@ -4086,4 +4087,131 @@ static void TestColmapBinaryImageNameReader(string root)
 sealed class DisposableRaySet : IDisposable
 {
     public void Dispose() { }
+}
+
+
+static void TestHce600ColmapBinarySim3(string root)
+{
+    const int observationCount = 24000;
+    const int trackCount = 24000;
+    string source = Path.Combine(root, "colmap-binary-sim3-source");
+    string aligned = Path.Combine(root, "sparse_aligned_full_BUILD");
+    Directory.CreateDirectory(source);
+
+    using (var writer = new BinaryWriter(File.Create(Path.Combine(source, "cameras.bin"))))
+    {
+        writer.Write((ulong)1);
+        writer.Write(1); // camera_id
+        writer.Write(0); // SIMPLE_PINHOLE
+        writer.Write((ulong)640);
+        writer.Write((ulong)480);
+        writer.Write(500d); writer.Write(320d); writer.Write(240d);
+    }
+
+    using (var writer = new BinaryWriter(File.Create(Path.Combine(source, "images.bin"))))
+    {
+        writer.Write((ulong)1);
+        writer.Write(1); // image_id
+        writer.Write(1d); writer.Write(0d); writer.Write(0d); writer.Write(0d); // qw qx qy qz
+        writer.Write(-10d); writer.Write(-20d); writer.Write(-30d); // camera center = (10,20,30)
+        writer.Write(1); // camera_id
+        writer.Write(Encoding.UTF8.GetBytes("frame_long_track.jpg"));
+        writer.Write((byte)0);
+        writer.Write((ulong)observationCount);
+        for (int i = 0; i < observationCount; i++)
+        {
+            writer.Write((double)(i % 1920));
+            writer.Write((double)(i % 1080));
+            writer.Write((ulong)7);
+        }
+    }
+
+    using (var writer = new BinaryWriter(File.Create(Path.Combine(source, "points3D.bin"))))
+    {
+        writer.Write((ulong)1);
+        writer.Write((ulong)7);
+        writer.Write(10d); writer.Write(20d); writer.Write(30d);
+        writer.Write((byte)120); writer.Write((byte)130); writer.Write((byte)140);
+        writer.Write(0.25d);
+        writer.Write((ulong)trackCount);
+        for (int i = 0; i < trackCount; i++)
+        {
+            writer.Write(1); // image_id
+            writer.Write(i); // point2D_idx
+        }
+    }
+
+    var fit = new Hce600Sim3Fit(1d,
+        new double[,] { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } },
+        1399000d, 468000d, 125d, new[] { "frame_long_track.jpg" }, 0d, 0d);
+    var stats = Hce600ColmapBinarySim3.TransformModel(source, aligned, fit);
+    Require(stats.Cameras == 1 && stats.Images == 1 && stats.Points3D == 1 &&
+            stats.Observations == observationCount && stats.TrackElements == trackCount,
+        "C# binary Sim3 must preserve the complete long 2D observation list and 3D track.");
+
+    using (var reader = new BinaryReader(File.OpenRead(Path.Combine(aligned, "images.bin"))))
+    {
+        Require(reader.ReadUInt64() == 1, "Aligned binary model must contain the original image.");
+        int imageId = reader.ReadInt32();
+        double qw = reader.ReadDouble(), qx = reader.ReadDouble(), qy = reader.ReadDouble(), qz = reader.ReadDouble();
+        double tx = reader.ReadDouble(), ty = reader.ReadDouble(), tz = reader.ReadDouble();
+        int cameraId = reader.ReadInt32();
+        string imageName = ReadBinaryNullTerminatedUtf8(reader);
+        ulong observations = reader.ReadUInt64();
+        Require(imageId == 1 && cameraId == 1 && imageName == "frame_long_track.jpg" &&
+                Math.Abs(qw - 1) < 1e-12 && Math.Abs(qx) < 1e-12 && Math.Abs(qy) < 1e-12 && Math.Abs(qz) < 1e-12 &&
+                Math.Abs(tx + 1399010d) < 1e-6 && Math.Abs(ty + 468020d) < 1e-6 && Math.Abs(tz + 155d) < 1e-6,
+            "C# binary Sim3 must transform the camera pose into large MSK-25 coordinates.");
+        Require(observations == observationCount, "Aligned images.bin must retain all long 2D observations.");
+        for (int i = 0; i < observationCount; i++)
+        {
+            Require(reader.ReadDouble() == (double)(i % 1920) &&
+                    reader.ReadDouble() == (double)(i % 1080) &&
+                    reader.ReadUInt64() == 7,
+                "Binary Sim3 must preserve each 2D pixel and point3D association without text round-tripping.");
+        }
+        Require(reader.BaseStream.Position == reader.BaseStream.Length, "Aligned images.bin must have no trailing or truncated data.");
+    }
+
+    using (var reader = new BinaryReader(File.OpenRead(Path.Combine(aligned, "points3D.bin"))))
+    {
+        Require(reader.ReadUInt64() == 1 && reader.ReadUInt64() == 7, "Aligned points3D.bin must preserve the point ID.");
+        Require(Math.Abs(reader.ReadDouble() - 1399010d) < 1e-6 &&
+                Math.Abs(reader.ReadDouble() - 468020d) < 1e-6 &&
+                Math.Abs(reader.ReadDouble() - 155d) < 1e-6,
+            "C# binary Sim3 must transform 3D points into MSK-25 coordinates.");
+        Require(reader.ReadByte() == 120 && reader.ReadByte() == 130 && reader.ReadByte() == 140 &&
+                reader.ReadDouble() == 0.25d && reader.ReadUInt64() == trackCount,
+            "Binary Sim3 must preserve point color, reprojection error and the full 3D track.");
+        for (int i = 0; i < trackCount; i++)
+            Require(reader.ReadInt32() == 1 && reader.ReadInt32() == i,
+                "Binary Sim3 must preserve every point track element.");
+        Require(reader.BaseStream.Position == reader.BaseStream.Length, "Aligned points3D.bin must have no trailing or truncated data.");
+    }
+
+    string localPly = Path.Combine(root, "local_scene_dense_binary_sim3.ply");
+    File.WriteAllText(localPly,
+        "ply\nformat ascii 1.0\nelement vertex 2\nproperty float x\nproperty float y\nproperty float z\nend_header\n10 20 30\n11 21 31\n");
+    string workingPly = Path.Combine(root, "01_РЕЗУЛЬТАТЫ", "POOLED", "WORKING", "block_0001_WORKING.ply");
+    Hce600RansacSim3.TransformDensePly(localPly, workingPly, fit);
+    var cloud = PlyPointCloudReader.Load(workingPly, maximumDisplayPoints: 2);
+    Require(cloud.VertexCount == 2 &&
+            Math.Abs(cloud.DisplayVertices[0].X - 1399010d) < 0.01 &&
+            Math.Abs(cloud.DisplayVertices[0].Y - 468020d) < 0.01 &&
+            Math.Abs(cloud.DisplayVertices[0].Z - 155d) < 0.01,
+        "A ready dense PLY must be written directly to POOLED/WORKING in MSK-25 without an external COLMAP process.");
+    Require(!File.Exists(Path.Combine(aligned, "images.txt")) &&
+            !Directory.Exists(Path.Combine(root, "sparse_aligned_full_TXT_BUILD")),
+        "Binary sparse alignment must not create an intermediate TXT model for TXT-to-BIN conversion.");
+}
+
+static string ReadBinaryNullTerminatedUtf8(BinaryReader reader)
+{
+    using var bytes = new MemoryStream();
+    while (true)
+    {
+        byte value = reader.ReadByte();
+        if (value == 0) return Encoding.UTF8.GetString(bytes.ToArray());
+        bytes.WriteByte(value);
+    }
 }

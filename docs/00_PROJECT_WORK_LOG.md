@@ -2753,3 +2753,14 @@ Commit `e39b910300289796149d4c0b144cf64173b9b5ab` passed the complete Windows co
 - The PLY viewer adds four-band soft elevation/ambient shading and a slightly larger footprint for higher points. This is a visual relief cue, not physical normal-based mesh lighting: source PLY point clouds do not necessarily contain surface normals.
 
 - Sparse COLMAP fallback uses `model_converter --output_path <full-file-path>.ply --output_type PLY` (not a directory path); a regression asserts the explicit file-path contract before this path is released.
+
+
+## 28.12.2026 — C# binary Sim3 для pooled georeference
+
+Диагностика блока 0001 (каталог `9FF06F7FAB5AE9EA`, журнал `pooled_csharp_sim3_model_converter.log`) зафиксировала падение внешнего `COLMAP model_converter TXT -> BIN` после успешного C# RANSAC/Umeyama Sim3. Код завершался с `0xC0000409` при разборе длинных 2D observation tracks в `images.txt` и больших координатах МСК-25.
+
+Исправление: преобразование `sparse_aligned_full` выполняется непосредственно из исходных `cameras.bin/images.bin/points3D.bin` через `Hce600ColmapBinarySim3`. `cameras.bin` копируется без изменения; в `images.bin` обновляются только quaternion/translation позы камер; в `points3D.bin` обновляются только XYZ. 2D пиксельные наблюдения, связи point3D, RGB, reprojection error и все track elements сохраняются без TXT round-trip. Промежуточный `sparse_aligned_full_TXT_BUILD` и вызов `model_converter --output_type BIN` удалены.
+
+Готовый локальный `openmvs_local/scene_dense.ply` по-прежнему преобразуется существующим C# Sim3 напрямую в геопривязанный PLY; после RTK residual QA и зональной фильтрации продукт попадает в `01_РЕЗУЛЬТАТЫ/POOLED/WORKING`. Matching, Mapper и OpenMVS dense reconstruction для этой операции не запускаются повторно. TXT-экспорт, который используется отдельно для вычисления RTK residual QA и существующего camera QA, не является обратной сериализацией модели в BIN и не обрабатывает TXT->BIN.
+
+Регрессия `TestHce600ColmapBinarySim3` создаёт бинарную модель с 24 000 2D observations и 24 000 track elements, применяет Sim3 с координатами порядка E=1 399 000 / N=468 000, проверяет сохранность наблюдений/треков и прямое создание PLY в `POOLED/WORKING`. Выпуск разрешается только после зелёного Windows CI на точном коммите.
