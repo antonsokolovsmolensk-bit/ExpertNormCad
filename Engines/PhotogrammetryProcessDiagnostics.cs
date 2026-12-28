@@ -19,12 +19,18 @@ namespace ExpertNormCAD.Engines
         public static readonly TimeSpan DefaultStageTimeout = TimeSpan.FromHours(8);
         public static readonly TimeSpan MatchesImporterTimeout = TimeSpan.FromHours(2);
         public const double NearZeroCpuPercentAllCores = 0.1;
+        public const double OpenMvsActiveCpuPercentAllCores = 1.0;
+
+        public static bool IsOpenMvsWorkActive(double cpuPercentAllCores,
+            bool ioWriteIncreased, bool monitoredFilesChanged) =>
+            cpuPercentAllCores > OpenMvsActiveCpuPercentAllCores || ioWriteIncreased || monitoredFilesChanged;
 
         public static bool ShouldTerminate(TimeSpan outputAndFileIdle, TimeSpan zeroCpu,
-            bool cpuIsNearZero, TimeSpan elapsed, TimeSpan totalTimeout) =>
+            bool cpuIsNearZero, TimeSpan elapsed, TimeSpan totalTimeout,
+            bool activeWorkDetected = false) =>
             elapsed >= totalTimeout ||
             (cpuIsNearZero && zeroCpu >= ZeroCpuLimit) ||
-            outputAndFileIdle >= OutputAndFileIdleLimit;
+            (outputAndFileIdle >= OutputAndFileIdleLimit && !activeWorkDetected);
 
         public static bool ShouldFailBalancedJobObject(bool rootAssignedToJobObject, bool rootExitedSuccessfully) =>
             !rootAssignedToJobObject && !rootExitedSuccessfully;
@@ -58,6 +64,9 @@ namespace ExpertNormCAD.Engines
             // Keep nested native math runtimes from silently creating wider worker pools.
             int nativeThreadLimit = Hce600LaptopComputePolicy.ClampColmapThreads(
                 Environment.ProcessorCount, AppSettingsManager.Current.Hce600BalancedModeEnabled);
+            if (engine.Equals("OpenMVS", StringComparison.OrdinalIgnoreCase) &&
+                TryGetArgumentValue(startInfo, "--max-threads", out int openMvsThreads))
+                nativeThreadLimit = Math.Clamp(openMvsThreads, 1, 8);
             startInfo.Environment["OMP_NUM_THREADS"] = nativeThreadLimit.ToString(CultureInfo.InvariantCulture);
             startInfo.Environment["OMP_THREAD_LIMIT"] = nativeThreadLimit.ToString(CultureInfo.InvariantCulture);
             startInfo.Environment["OPENBLAS_NUM_THREADS"] = "1";
@@ -75,6 +84,8 @@ namespace ExpertNormCAD.Engines
             var sync = new object();
             DateTime lastExternalActivityUtc = DateTime.UtcNow;
             string lastActivityFileSignature = GetActivityFileSignature(activityFilePath);
+            ulong previousIoWriteBytes = 0;
+            bool hasPreviousIoSample = false;
             DateTime? zeroCpuSinceUtc = null;
             long stdoutLines = 0, stderrLines = 0;
             var cpuWatch = Stopwatch.StartNew();
@@ -243,7 +254,9 @@ namespace ExpertNormCAD.Engines
                     try
                     {
                         string currentFileSignature = GetActivityFileSignature(activityFilePath);
-                        if (!string.Equals(currentFileSignature, lastActivityFileSignature, StringComparison.Ordinal))
+                        bool monitoredFilesChanged = !string.Equals(
+                            currentFileSignature, lastActivityFileSignature, StringComparison.Ordinal);
+                        if (monitoredFilesChanged)
                         {
                             lastActivityFileSignature = currentFileSignature;
                             lock (sync) lastExternalActivityUtc = DateTime.UtcNow;
@@ -253,6 +266,21 @@ namespace ExpertNormCAD.Engines
                         DateTime nowUtc = DateTime.UtcNow;
                         double cpuPct = Math.Clamp(tree.CpuDelta.TotalMilliseconds /
                             (3000.0 * Math.Max(1, Environment.ProcessorCount)) * 100.0, 0, 100);
+                        bool ioWriteIncreased = tree.IoAvailable && hasPreviousIoSample &&
+                            tree.WriteBytes > previousIoWriteBytes;
+                        if (tree.IoAvailable)
+                        {
+                            previousIoWriteBytes = tree.WriteBytes;
+                            hasPreviousIoSample = true;
+                        }
+                        bool isOpenMvsLongStage = engine.Equals("OpenMVS", StringComparison.OrdinalIgnoreCase) &&
+                            (stage.Contains("DensifyPointCloud", StringComparison.OrdinalIgnoreCase) ||
+                             stage.Contains("ReconstructMesh", StringComparison.OrdinalIgnoreCase) ||
+                             stage.Contains("TextureMesh", StringComparison.OrdinalIgnoreCase));
+                        bool activeWorkDetected = isOpenMvsLongStage &&
+                            PhotogrammetryWatchdogPolicy.IsOpenMvsWorkActive(cpuPct, ioWriteIncreased, monitoredFilesChanged);
+                        if (activeWorkDetected)
+                            lock (sync) lastExternalActivityUtc = nowUtc;
                         bool cpuIsNearZero = cpuPct <= PhotogrammetryWatchdogPolicy.NearZeroCpuPercentAllCores;
                         if (cpuIsNearZero) zeroCpuSinceUtc ??= nowUtc;
                         else zeroCpuSinceUtc = null;
@@ -266,11 +294,13 @@ namespace ExpertNormCAD.Engines
                         }
                         bool totalTimeoutExceeded = stopwatch.Elapsed >= effectiveOverallTimeout;
                         if (PhotogrammetryWatchdogPolicy.ShouldTerminate(externalIdle, zeroCpuDuration,
-                            cpuIsNearZero, stopwatch.Elapsed, effectiveOverallTimeout))
+                            cpuIsNearZero, stopwatch.Elapsed, effectiveOverallTimeout, activeWorkDetected))
                         {
                             string reason = totalTimeoutExceeded
                                 ? $"превышен общий таймаут этапа {effectiveOverallTimeout};"
-                                : $"нет новых строк stdout/stderr и изменения целевого файла {externalIdle}, CPU дерева <= {PhotogrammetryWatchdogPolicy.NearZeroCpuPercentAllCores:F1}% в течение {zeroCpuDuration};";
+                                : cpuIsNearZero && zeroCpuDuration >= PhotogrammetryWatchdogPolicy.ZeroCpuLimit
+                                    ? $"CPU дерева <= {PhotogrammetryWatchdogPolicy.NearZeroCpuPercentAllCores:F1}% в течение {zeroCpuDuration};"
+                                    : $"нет новых строк stdout/stderr и изменений контролируемых файлов {externalIdle}, активность CPU/IO/файлов отсутствует;";
                             string watchdogReport =
                                 $"WATCHDOG: {reason} Engine={engine}; Stage={stage}; PID={pid}; Command={command}; " +
                                 $"ActivityFile={activityFilePath ?? "<не задан>"}; FileSignature={lastActivityFileSignature}; " +
@@ -391,6 +421,19 @@ namespace ExpertNormCAD.Engines
             }
         }
 
+
+        private static bool TryGetArgumentValue(ProcessStartInfo startInfo, string name, out int value)
+        {
+            value = 0;
+            for (int i = 0; i + 1 < startInfo.ArgumentList.Count; i++)
+            {
+                if (startInfo.ArgumentList[i].Equals(name, StringComparison.OrdinalIgnoreCase) &&
+                    int.TryParse(startInfo.ArgumentList[i + 1], NumberStyles.Integer,
+                        CultureInfo.InvariantCulture, out value))
+                    return true;
+            }
+            return false;
+        }
 
         private static string GetActivityFileSignature(string? path)
         {
