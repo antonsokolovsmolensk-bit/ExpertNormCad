@@ -1757,3 +1757,14 @@ OpenMVS DensifyPointCloud запускается с `--number-views-fuse 3 --fil
 
 
 Контрольная регрессия selected-block OpenMVS должна проверять сохранение Level 1 и двух потоков вместе с обязательными `--number-views-fuse 3` и `--filter-point-cloud 1`. Безопасный retry использует три fuse views; текст статуса должен совпадать с фактическими аргументами.
+
+
+## 31.12.2026 — HCE600 equipment power profiles (control-build change)
+
+The Field Processing window provides a persisted «Профиль мощности оборудования» selector: Auto, «Ноутбук / Щадящий» and «Рабочая станция / Максимальный». Auto currently identifies workstation-class hardware only when Windows reports at least 8 physical CPU cores and 16 logical processors and `nvidia-smi` reports an NVIDIA GPU with at least 6144 MB dedicated memory. If any criterion is missing, Auto falls back to Laptop / Safe. This detection currently covers NVIDIA via `nvidia-smi`; it does not yet positively classify discrete AMD GPUs.
+
+Laptop / Safe applies a 60% Windows Job Object CPU hard cap, Normal priority and at most 8 worker threads. Workstation / Maximum applies a 90% cap and `Environment.ProcessorCount - 2` workers (14 on a 16-logical-processor machine), with Normal priority. COLMAP and OpenMVS receive the profile worker budget. Resource status and black-box logs show the resolved profile and CPU ceiling. Existing viewer budget remains capped at its current 2,000,000 sampled points.
+
+Important limitation: the current COLMAP/OpenMVS build path is CPU-only; the discrete GPU is used for Auto profile eligibility, not for photogrammetry compute. RAM safety and low-memory adaptation remain enabled; workstation profile does not disable memory safeguards. A 16 GB workstation field run is required to validate sustained load, thermal behavior, memory headroom and output quality before production use.
+
+Control build number is sourced from `AssemblyInformationalVersion` (`+feature.N`). Updater comparison now recognizes this suffix in addition to `+build.N`; FullLog begins with the same application version/build identity. Previously the updater parsed only `+build.N`, treating feature prereleases as build zero.
