@@ -210,7 +210,7 @@ namespace ExpertNormCAD.Engines
         /// <summary>One conservative retry for OpenMVS internal crashes such as 0xC0000409; existing depth*.dmap files are preserved.</summary>
         public static IReadOnlyList<string> BuildSafeDensifyRetryArguments(string scenePath) =>
             new[] { scenePath, "--max-threads", "1", "--resolution-level", "2",
-                "--number-views", "4", "--number-views-fuse", "2" };
+                "--number-views", "4", "--number-views-fuse", "3", "--filter-point-cloud", "1" };
 
         public static DensifyRetryResult RunDensifyWithSingleSafeRetry(
             IReadOnlyList<string> initialArguments, string scenePath,
@@ -254,8 +254,8 @@ namespace ExpertNormCAD.Engines
         {
             if (string.IsNullOrWhiteSpace(scenePath))
                 throw new ArgumentException("Scene path must be non-empty.", nameof(scenePath));
-            if (cpuThreads < 1 || cpuThreads > 8)
-                throw new ArgumentOutOfRangeException(nameof(cpuThreads), "HCE600 CPU densification is limited to 1-8 threads; Balanced mode is bounded by the 60% Job Object cap.");
+            if (cpuThreads < 1 || cpuThreads > 16)
+                throw new ArgumentOutOfRangeException(nameof(cpuThreads), "HCE600 CPU densification is limited to 1-16 threads; the selected hardware profile and RAM guard must enforce the machine budget.");
             if (resolutionLevel is < 0 or > 2)
                 throw new ArgumentOutOfRangeException(nameof(resolutionLevel), "HCE600 supports verified CPU resolution levels 0, 1 and 2.");
             var args = new List<string>
@@ -263,7 +263,9 @@ namespace ExpertNormCAD.Engines
                 scenePath, "--max-threads",
                 cpuThreads.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 "--resolution-level",
-                resolutionLevel.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                resolutionLevel.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                "--number-views-fuse", "3",
+                "--filter-point-cloud", "1"
             };
             if (algorithm == DenseAlgorithm.CpuSemiGlobalMatching)
             {
