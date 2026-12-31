@@ -10640,3 +10640,9 @@ C# RANSAC Sim3 применяется к найденному исходному
 
 
 31.12.2026 — уточнение регрессии OpenMVS: выбранный блок сохраняет Level 1 и лимит 2 потока; ожидаемые `--number-views-fuse 3` и `--filter-point-cloud 1` проверяются отдельно как дополнительные параметры. Текст сообщения безопасного повтора синхронизирован с тремя fuse views. Это исправляет устаревшее точное сравнение аргументов, не ослабляя проверку параметров.
+
+## 31.12.2026 — HCE600 equipment power profiles and build identity
+
+The HCE600 field-processing window now exposes a persisted equipment power profile selector: Auto, Laptop / Safe, and Workstation / Maximum. Auto selects Workstation only when hardware detection confirms at least 8 physical cores, 16 logical processors, and an NVIDIA discrete GPU with at least 6 GiB reported by `nvidia-smi`; otherwise it selects Laptop / Safe. Laptop uses a 60% Job Object cap and up to 8 workers. Workstation uses a 90% cap and `Environment.ProcessorCount - 2` workers. The status line and resource log report the resolved profile and CPU ceiling. COLMAP/OpenMVS remain CPU-only in the current shipped backend; a discrete GPU is used for profile eligibility, not claimed as a compute accelerator. RAM protection remains mandatory.
+
+Control-build identity is taken from `AssemblyInformationalVersion` (`+feature.N`) consistently by the title, updater's installed-build comparison, and FullLog header/first metadata lines. The updater previously recognized only `+build.N`, causing a feature prerelease to be treated as build zero. This change corrects parsing; it does not retroactively change the identity embedded in already-installed binaries.
