@@ -44,21 +44,24 @@ public static class Hce600GlobalGraphRegression
             Hce600LaptopComputePolicy.DescribeAdaptiveLimits(12, highLoad: true, balancedMode: false)
                 .Contains("Laptop Safe: максимум 3 логических CPU; Idle priority; Job Object 55%", StringComparison.Ordinal),
             "Laptop Safe diagnostics must report its normal and high-load CPU limits accurately.");
-        bool priorBalancedSetting = AppSettingsManager.Current.Hce600BalancedModeEnabled;
+        string priorPowerProfile = AppSettingsManager.Current.Hce600PowerProfile;
         try
         {
-            AppSettingsManager.Current.Hce600BalancedModeEnabled = false;
+            AppSettingsManager.Current.Hce600PowerProfile = Hce600PowerProfilePolicy.LaptopSafe;
             var safeFeatureArgs = Hce600BlockStitchEngine.BuildPooledFeatureExtractionArguments(
                 "database.db", "images", 12, 2500);
-            Require(safeFeatureArgs[safeFeatureArgs.ToList().IndexOf("--FeatureExtraction.num_threads") + 1] == "6",
-                "Pooled feature extraction must use the six-thread Safe profile by default.");
-            AppSettingsManager.Current.Hce600BalancedModeEnabled = true;
-            var balancedFeatureArgs = Hce600BlockStitchEngine.BuildPooledFeatureExtractionArguments(
+            Require(safeFeatureArgs[safeFeatureArgs.ToList().IndexOf("--FeatureExtraction.num_threads") + 1] == "8",
+                "Pooled feature extraction must use the selected Laptop / Safe profile (up to eight threads).");
+            AppSettingsManager.Current.Hce600PowerProfile = Hce600PowerProfilePolicy.WorkstationMaximum;
+            var workstationFeatureArgs = Hce600BlockStitchEngine.BuildPooledFeatureExtractionArguments(
                 "database.db", "images", 12, 2500);
-            Require(balancedFeatureArgs[balancedFeatureArgs.ToList().IndexOf("--FeatureExtraction.num_threads") + 1] == "8",
-                "Pooled feature extraction must propagate the opt-in eight-thread Balanced profile.");
+            int expectedWorkstationThreads = Hce600PowerProfilePolicy.Resolve(
+                Hce600PowerProfilePolicy.WorkstationMaximum).WorkerThreads;
+            Require(workstationFeatureArgs[workstationFeatureArgs.ToList().IndexOf("--FeatureExtraction.num_threads") + 1] ==
+                    expectedWorkstationThreads.ToString(CultureInfo.InvariantCulture),
+                "Pooled feature extraction must apply the selected Workstation / Maximum thread budget.");
         }
-        finally { AppSettingsManager.Current.Hce600BalancedModeEnabled = priorBalancedSetting; }
+        finally { AppSettingsManager.Current.Hce600PowerProfile = priorPowerProfile; }
 
         Require(Hce600LaptopComputePolicy.MaxOpenMvsWorkerThreads == 2,
             "HCE600 OpenMVS CPU densification must remain limited to two threads.");
