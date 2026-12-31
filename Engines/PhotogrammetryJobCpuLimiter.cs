@@ -44,8 +44,8 @@ internal sealed class PhotogrammetryJobCpuLimiter : IDisposable
 
         try
         {
-            bool balanced = AppSettingsManager.Current.Hce600BalancedModeEnabled;
-            int rate = Hce600LaptopComputePolicy.GetJobCpuRateLimit(Environment.ProcessorCount, balanced);
+            var profile = Hce600PowerProfilePolicy.Resolve(AppSettingsManager.Current.Hce600PowerProfile);
+            int rate = profile.CpuLimitPercent * 100;
             var information = new JobObjectCpuRateControlInformation
             {
                 ControlFlags = JobObjectCpuRateControlEnable | JobObjectCpuRateControlHardCap,
@@ -102,8 +102,7 @@ internal sealed class PhotogrammetryJobCpuLimiter : IDisposable
                 }
             }
 
-            string profileName = balanced ? "Balanced" : "Laptop Safe";
-            status = $"Windows Job Object hard CPU cap active: {rate / 100.0:F2}% of total machine capacity ({profileName}); existing descendants assigned={assignedDescendants}, assignment failures={failedDescendants}; future descendants inherit job membership.";
+            status = $"Windows Job Object hard CPU cap active: {rate / 100.0:F2}% of total machine capacity ({profile.Name}); {profile.WorkerThreads} worker threads; existing descendants assigned={assignedDescendants}, assignment failures={failedDescendants}; future descendants inherit job membership.";
             return new PhotogrammetryJobCpuLimiter(job, assignedDescendants, failedDescendants);
         }
         catch (Exception ex)
