@@ -2855,3 +2855,6 @@ CI rerun trigger: this documentation-only follow-up commit ensures the exact cor
 - GPU compute is not advertised as active: the current COLMAP/OpenMVS backend is CPU-only. Dedicated GPU memory is currently used for Auto profile selection. Strict RAM protection remains in place and requires field verification on 16 GB systems.
 - Fixed `GetCurrentBuildNumber()` to parse both `+build.N` and `+feature.N`. FullLog now records the informational version and control build number in the first heading/metadata lines and startup black-box entry.
 - Added deterministic regressions for Auto, Laptop 60%, and Workstation 90% (including 14 worker threads on 16 logical CPUs). Windows CI on the exact final commit and prerelease publication are still required before installation.
+
+
+- Follow-up hardening: dedicated GPU memory detection now falls back to the Windows display-adapter registry when nvidia-smi is unavailable. Workstation mode retains its CPU budget under high CPU load, but if free RAM falls below 3 GiB the resource monitor reduces child affinity to at most 8 logical CPUs. Existing viewer budget remains 2,000,000 points.
