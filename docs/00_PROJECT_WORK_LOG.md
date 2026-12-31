@@ -2864,3 +2864,6 @@ CI rerun trigger: this documentation-only follow-up commit ensures the exact cor
 
 
 - CI follow-up: the corrected compile reached one remaining legacy Balanced-mode reference in the OpenMVS resolution-status branch. It now uses the resolved Laptop / Safe profile. The package workflow is re-triggered on the exact corrected commit; prior failed attempts remain unpublished.
+
+
+- Control prerelease #882 was not published: Windows CI #3820 compiled successfully and passed raster preservation, but HCE600 regression still asserted the retired six-thread legacy default. Updated the test to explicitly select Laptop / Safe (8-thread cap) and Workstation / Maximum (profile-derived worker budget). No release asset was published from the failed run.
