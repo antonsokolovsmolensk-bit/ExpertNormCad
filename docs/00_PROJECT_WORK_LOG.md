@@ -2867,3 +2867,6 @@ CI rerun trigger: this documentation-only follow-up commit ensures the exact cor
 
 
 - Control prerelease #882 was not published: Windows CI #3820 compiled successfully and passed raster preservation, but HCE600 regression still asserted the retired six-thread legacy default. Updated the test to explicitly select Laptop / Safe (8-thread cap) and Workstation / Maximum (profile-derived worker budget). No release asset was published from the failed run.
+
+
+- CI #3823 diagnostic: application compilation and COLMAP/OpenMVS startup smoke checks passed; the HCE600 regression failed because its pooled Laptop / Safe assertion hard-coded 8 workers. The engine correctly clamps to the smaller of the profile ceiling (8) and the host's logical processor count; the hosted runner exposes fewer than 8. The regression now compares against the resolved host-specific budget and separately verifies the 8-worker Laptop ceiling using deterministic 12-logical/6-physical-core test hardware. No package was published.
