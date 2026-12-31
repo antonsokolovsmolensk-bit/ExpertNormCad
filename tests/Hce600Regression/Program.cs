@@ -20,6 +20,11 @@ static void Require(bool condition, string message)
 
 static void TestHce600PowerProfilePolicy()
 {
+    Require(AppUpdaterEngine.ParseBuildNumberFromInformationalVersion("1.10.15+feature.836") == 836 &&
+            AppUpdaterEngine.ParseBuildNumberFromInformationalVersion("1.10.15+build.2482") == 2482 &&
+            AppUpdaterEngine.ParseBuildNumberFromInformationalVersion("1.10.15") == 0,
+        "Updater must recognize feature and build suffixes so installed control build identity is not treated as zero.");
+
     var autoWorkstation = Hce600PowerProfilePolicy.Resolve("Auto", 16, 8, 12288);
     Require(autoWorkstation.Key == Hce600PowerProfilePolicy.WorkstationMaximum &&
             autoWorkstation.CpuLimitPercent == 90 && autoWorkstation.WorkerThreads == 14,
