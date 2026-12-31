@@ -2845,3 +2845,13 @@ The OpenMVS argument regression now checks the 16-thread upper bound and the str
 Исправление после CI №3785: падение было вызвано устаревшим exact-match ожиданием для `BuildSelectedBlockDensifyArguments`. Теперь регрессия требует одновременно Level 1, 2 потока, `--number-views-fuse 3` и `--filter-point-cloud 1`; старые ограничения не сняты. Сообщение о safe retry исправлено с 2 на 3 fuse views. Требуется повторный полный Windows CI на новом SHA.
 
 CI rerun trigger: this documentation-only follow-up commit ensures the exact corrected source/test state is evaluated by the Windows control build and control prerelease workflows.
+
+
+## 31.12.2026 — HCE600 power profile selector and control-build number consistency
+
+- Added persisted `Hce600PowerProfile` with Auto / LaptopSafe / WorkstationMaximum options and a visible selector in the HCE600 field-processing window.
+- Added hardware-based Auto resolution: workstation eligibility requires at least 8 physical cores, 16 logical processors, and NVIDIA dedicated VRAM >= 6 GiB as reported by `nvidia-smi`; fallback is Laptop / Safe.
+- Applied profile-derived worker counts to COLMAP launch paths and OpenMVS DensifyPointCloud, with 60% / 90% Job Object caps and Normal priority. Resource status and FullLog resource metrics include the effective profile and CPU ceiling.
+- GPU compute is not advertised as active: the current COLMAP/OpenMVS backend is CPU-only. Dedicated GPU memory is currently used for Auto profile selection. Strict RAM protection remains in place and requires field verification on 16 GB systems.
+- Fixed `GetCurrentBuildNumber()` to parse both `+build.N` and `+feature.N`. FullLog now records the informational version and control build number in the first heading/metadata lines and startup black-box entry.
+- Added deterministic regressions for Auto, Laptop 60%, and Workstation 90% (including 14 worker threads on 16 logical CPUs). Windows CI on the exact final commit and prerelease publication are still required before installation.
