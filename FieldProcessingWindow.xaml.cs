@@ -47,7 +47,7 @@ namespace ExpertNormCAD
             Closing += OnFieldProcessingWindowClosing;
             _project = project;
             _projectUpdated = projectUpdated;
-            ChkHce600BalancedMode.IsChecked = AppSettingsManager.Current.Hce600BalancedModeEnabled;
+            SelectHce600PowerProfile(AppSettingsManager.Current.Hce600PowerProfile);
             ChkHce600MaximumCrossImageTaskGraph.IsChecked = AppSettingsManager.Current.Hce600MaximumCrossImageTaskGraphEnabled;
             int savedResolution = Math.Clamp(AppSettingsManager.Current.Hce600DenseResolutionLevel, 0, 1);
             CmbHce600DenseResolution.SelectedIndex = savedResolution;
@@ -82,12 +82,36 @@ namespace ExpertNormCAD
             }
         }
 
-        private void ChkHce600BalancedMode_Changed(object sender, RoutedEventArgs e)
+        private void SelectHce600PowerProfile(string? key)
         {
-            if (ChkHce600BalancedMode == null) return;
-            AppSettingsManager.Current.Hce600BalancedModeEnabled = ChkHce600BalancedMode.IsChecked == true;
-            AppSettingsManager.Save();
+            if (CmbHce600PowerProfile == null) return;
+            foreach (var item in CmbHce600PowerProfile.Items.OfType<System.Windows.Controls.ComboBoxItem>())
+            {
+                if (string.Equals(item.Tag?.ToString(), key, StringComparison.OrdinalIgnoreCase))
+                {
+                    CmbHce600PowerProfile.SelectedItem = item;
+                    return;
+                }
+            }
+            CmbHce600PowerProfile.SelectedIndex = 0;
         }
+
+        private void CmbHce600PowerProfile_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+        {
+            if (CmbHce600PowerProfile?.SelectedItem is not System.Windows.Controls.ComboBoxItem selected) return;
+            string key = selected.Tag?.ToString() ?? Hce600PowerProfilePolicy.Auto;
+            AppSettingsManager.Current.Hce600PowerProfile = key;
+            AppSettingsManager.Save();
+            var profile = Hce600PowerProfilePolicy.Resolve(key);
+            if (TxtHce600PowerProfileStatus != null)
+                TxtHce600PowerProfileStatus.Text = Hce600PowerProfilePolicy.Describe(profile) +
+                    (profile.Key == Hce600PowerProfilePolicy.WorkstationMaximum
+                        ? ". CUDA/OpenMVS GPU compute используется только при наличии соответствующего backend; текущий COLMAP/OpenMVS CPU-only путь остаётся CPU."
+                        : ". Режим снижает нагрузку на ноутбуке.");
+        }
+
+        private static int GetHce600WorkerThreads()
+            => Hce600PowerProfilePolicy.Resolve(AppSettingsManager.Current.Hce600PowerProfile).WorkerThreads;
 
         private void ChkHce600MaximumCrossImageTaskGraph_Changed(object sender, RoutedEventArgs e)
         {
@@ -1017,8 +1041,7 @@ namespace ExpertNormCAD
                 {
                     string sourceRoot = _selectedRoot ??
                         throw new InvalidOperationException("Не выбрана исходная папка ImageTask для pooled georeference recovery.");
-                    bool balancedMode = AppSettingsManager.Current.Hce600BalancedModeEnabled;
-                    int threads = Math.Max(1, Math.Min(balancedMode ? 8 : 6, Environment.ProcessorCount));
+                int threads = GetHce600WorkerThreads();
                     string pooledReport = await Task.Run(() => Hce600BlockStitchEngine.RunAsync(
                         sourceRoot, _resumeOutputRoot, blockSize: 200, overlap: 30,
                         matcherOverlap: 4, maxFeatures: 2500, threads: threads,
@@ -1206,8 +1229,7 @@ namespace ExpertNormCAD
                     TxtInventory.AppendText(message + Environment.NewLine);
                     TxtInventory.ScrollToEnd();
                 });
-                bool balancedMode = AppSettingsManager.Current.Hce600BalancedModeEnabled;
-                int threads = Math.Max(1, Math.Min(balancedMode ? 8 : 6, Environment.ProcessorCount));
+                int threads = GetHce600WorkerThreads();
                 if (_resumeIsPooled)
                 {
                     string sourceRoot = _selectedRoot ??
@@ -1615,8 +1637,7 @@ namespace ExpertNormCAD
                     TxtInventory.AppendText(message + Environment.NewLine);
                     TxtInventory.ScrollToEnd();
                 });
-                bool balancedMode = AppSettingsManager.Current.Hce600BalancedModeEnabled;
-                int threads = Math.Max(1, Math.Min(balancedMode ? 8 : 6, Environment.ProcessorCount));
+                int threads = GetHce600WorkerThreads();
                 // Run the complete HCE600 pipeline away from the WPF dispatcher.
                 // Progress callbacks still return to the UI through Progress<string>.
                 string report = await Task.Run(() => Hce600BlockStitchEngine.RunAsync(taskDirectory, output,
@@ -1733,8 +1754,7 @@ namespace ExpertNormCAD
                     TxtInventory.AppendText(message + Environment.NewLine);
                     TxtInventory.ScrollToEnd();
                 });
-                bool balancedMode = AppSettingsManager.Current.Hce600BalancedModeEnabled;
-                int threads = Math.Max(1, Math.Min(balancedMode ? 8 : 6, Environment.ProcessorCount));
+                int threads = GetHce600WorkerThreads();
                 // Parsing, filtering, georeferencing and raster generation are synchronous
                 // CPU/I/O stages; keep the whole queue off the UI thread so other tabs remain usable.
                 var pooledOptions = pooledMode ? new Hce600PooledBlockPlanner.Options(
