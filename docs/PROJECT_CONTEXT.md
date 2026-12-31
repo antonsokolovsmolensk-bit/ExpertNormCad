@@ -10629,3 +10629,11 @@ The pooled engine preserves all three categories as separate outputs. A failed R
 C# RANSAC Sim3 применяется к найденному исходному облаку; затем выполняется индивидуальная camera QA и штатное зональное сохранение в `00_ГОТОВЫЕ_3D_PLY\\Блок_NNNN_МСК25_РАБОЧИЙ.ply`. Добавлены регрессии для одного только `openmvs_local\\scene_dense.ply` и одного только `sparse_fallback_ply_*.ply`, включая проверку реальных MSK-25 координат и публикации WORKING PLY, а также доступности pooled georeference в read-only preflight.
 
 Полевой повторный запуск блоков 0001/0002 после установки контрольной сборки остаётся обязательным подтверждением; существующие пользовательские базы и PLY не перезаписываются.
+
+
+## 2026-12-31 — pooled dense-cloud integrity hardening (in progress)
+
+- RTK camera `REJECT` is now treated as camera-control QA only at the shared pooled product-save boundary. The accepted georeferenced dense PLY is copied as a whole into `POOLED/WORKING`; no camera-zone split is allowed to remove road points from the block product. The output metadata records the whole-block policy and RTK counts.
+- Pooled input PLY lookup is constrained to the requested order: `openmvs/scene_dense.ply` → `openmvs_local/scene_dense.ply` → matching `ANCHOR_CANDIDATE` → `sparse_fallback_ply_*.ply`.
+- OpenMVS dense arguments now request three-view fusion and strict point-cloud filtering (`--number-views-fuse 3 --filter-point-cloud 1`), including the single conservative retry.
+- Remaining acceptance work: enforce Z-up on every exported PLY, implement trajectory corridor/height/SOR filtering, complete persistent Laptop/Workstation/Auto equipment profiles and UI, and add/execute the full Windows regression suite. These items are not yet considered complete.
