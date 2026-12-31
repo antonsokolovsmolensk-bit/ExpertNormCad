@@ -15,7 +15,9 @@ namespace ExpertNormCAD.Core
         /// <summary>HCE600 OpenMVS dense resolution: 0 = full quality, 1 = half resolution (OpenMVS 2.4.0 default; preserves legacy behavior).</summary>
         public int Hce600DenseResolutionLevel { get; set; } = 1;
         /// <summary>Opt-in HCE600 Balanced CPU profile: up to eight logical CPUs, Normal priority and a 60% Job Object cap.</summary>
-        public bool Hce600BalancedModeEnabled { get; set; } = false;\n        /// <summary>HCE600 equipment power profile: Auto, LaptopSafe, or WorkstationMaximum.</summary>\n        public string Hce600PowerProfile { get; set; } = "Auto";
+        public bool Hce600BalancedModeEnabled { get; set; } = false;
+        /// <summary>HCE600 equipment power profile: Auto, LaptopSafe, or WorkstationMaximum.</summary>
+        public string Hce600PowerProfile { get; set; } = "Auto";
         /// <summary>Opt-in unpruned cross-ImageTask graph; default is 48 m plan radius and a stratified quota of 32 neighbors per frame.</summary>
         public bool Hce600MaximumCrossImageTaskGraphEnabled { get; set; } = false;
         /// <summary>Use custom COLMAP image pairs from ±15 pass neighbors and local E/N/H spatial neighbors.</summary>
