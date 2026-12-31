@@ -4628,7 +4628,7 @@ end_header
         "Direct C# RANSAC Sim3 camera zoning must save the WORKING PLY to 00_ГОТОВЫЕ_3D_PLY without a null-argument failure.");
     Require(File.Exists(source) && File.ReadAllText(source).Contains("element vertex 3"),
         "Direct Sim3 product publishing must preserve the georeferenced source PLY.");
-    var cameraQaUnavailable = georeference with { CameraAccuracy = Array.Empty<Hce600CameraAccuracy>() };
+    var cameraQaUnavailable = new Hce600GeoreferenceResult { Success = georeference.Success, GeoreferencedPlyPath = georeference.GeoreferencedPlyPath, PlanToleranceMeters = georeference.PlanToleranceMeters, HeightToleranceMeters = georeference.HeightToleranceMeters, PlanRejectToleranceMeters = georeference.PlanRejectToleranceMeters, HeightRejectToleranceMeters = georeference.HeightRejectToleranceMeters, CameraAccuracy = Array.Empty<Hce600CameraAccuracy>(), InlierCameraControls = georeference.InlierCameraControls, RmsResidual = georeference.RmsResidual, RmsHeightResidual = georeference.RmsHeightResidual };
     var preservedWithoutCameraRows = Hce600PooledBlockProductSaver.SaveCameraZonedProducts(
         source, 2, "GLOBAL/HCE600-GRAPH-0002", cameraQaUnavailable, true,
         null, null, pooledResultsRoot, pooledRunRoot, null,
