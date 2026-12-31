@@ -121,21 +121,22 @@ namespace ExpertNormCAD.Engines
                 // Balanced mode keeps the Windows Job Object hard cap at 60%, while allowing
                 // OpenMVS enough workers to use that budget. On 12 logical CPUs this selects 6;
                 // on 16+ it selects at most 8. Non-balanced mode retains the conservative 1-2 cap.
-                bool balancedMode = AppSettingsManager.Current.Hce600BalancedModeEnabled;
-                int cpuThreads = ResolveDensifyThreadCount(Environment.ProcessorCount, balancedMode);
+                var powerProfile = Hce600PowerProfilePolicy.Resolve(AppSettingsManager.Current.Hce600PowerProfile);
+                bool laptopSafeMode = powerProfile.Key == Hce600PowerProfilePolicy.LaptopSafe;
+                int cpuThreads = Math.Clamp(powerProfile.WorkerThreads, 1, 16);
                 int existingDepthMaps = CountOpenMvsDepthMaps(outputDirectory);
                 SessionBlackBoxLogger.Log("GoPro",
-                    $"OpenMVS CPU: DensifyPointCloud --max-threads {cpuThreads}; logical CPUs={Environment.ProcessorCount}; Balanced={balancedMode}; existing depth*.dmap={existingDepthMaps}; existing scene.mvs reused={reuseScene}.",
+                    $"OpenMVS CPU: DensifyPointCloud --max-threads {cpuThreads}; profile={powerProfile.Name}; Job Object cap={powerProfile.CpuLimitPercent}%; logical CPUs={Environment.ProcessorCount}; existing depth*.dmap={existingDepthMaps}; existing scene.mvs reused={reuseScene}.",
                     new System.Collections.Generic.Dictionary<string, string> {
                         ["OpenMVS_Workspace"] = outputDirectory,
                         ["DepthMaps_Preserved"] = existingDepthMaps.ToString(System.Globalization.CultureInfo.InvariantCulture),
                         ["MaxThreads"] = cpuThreads.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                        ["BalancedMode"] = balancedMode.ToString()
+                        ["PowerProfile"] = powerProfile.Name,\n                        ["JobObjectCpuLimitPercent"] = powerProfile.CpuLimitPercent.ToString(System.Globalization.CultureInfo.InvariantCulture)
                     });
                 if (existingDepthMaps > 0)
                     onProgress?.Invoke($"OpenMVS Resume: сохранено {existingDepthMaps} готовых/частичных depth*.dmap; повторный запуск не очищает openmvs_local.");
 
-                int effectiveResolutionLevel = ResolveDensifyResolutionLevel(resolutionLevel, balancedMode);
+                int effectiveResolutionLevel = ResolveDensifyResolutionLevel(resolutionLevel, laptopSafeMode);
                 var densifyArgs = BuildCpuDensifyArguments(scenePath, cpuThreads, algorithm, effectiveResolutionLevel);
                 if (balancedMode && effectiveResolutionLevel == 2)
                     onProgress?.Invoke("Balanced: DensifyPointCloud --resolution-level 2 (quarter resolution), CPU-only.");
