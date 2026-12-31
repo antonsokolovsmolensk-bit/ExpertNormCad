@@ -74,6 +74,12 @@ namespace ExpertNormCAD.Engines
         {
             string informationalVersion = Assembly.GetExecutingAssembly()
                 .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? string.Empty;
+            return ParseBuildNumberFromInformationalVersion(informationalVersion);
+        }
+
+        public static int ParseBuildNumberFromInformationalVersion(string? informationalVersion)
+        {
+            if (string.IsNullOrWhiteSpace(informationalVersion)) return 0;
             const string marker = "+build.";
             const string featureMarker = "+feature.";
             int markerIndex = informationalVersion.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
