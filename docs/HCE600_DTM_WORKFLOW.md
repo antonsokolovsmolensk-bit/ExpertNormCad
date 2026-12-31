@@ -1771,3 +1771,6 @@ Control build number is sourced from `AssemblyInformationalVersion` (`+feature.N
 
 
 GPU detection additionally falls back to the Windows display-adapter registry value HardwareInformation.qwMemorySize when nvidia-smi is unavailable. This is driver-dependent; the resolved adapter memory and physical/logical CPU counts are recorded in the resource log. In Workstation / Maximum, CPU utilization alone does not lower the profile's affinity; when free RAM drops below 3 GiB, the monitor restricts child-process affinity to at most 8 logical CPUs as a memory safeguard. The current 2,000,000-point viewer budget is retained. The field run must confirm that the target GPU driver reports dedicated memory correctly.
+
+
+Control prerelease publication for this change is gated on successful Windows CI for the exact branch HEAD. The package's informational version suffix, release tag number, application title and FullLog identity must all use the same feature workflow run number.
