@@ -102,7 +102,7 @@ namespace ExpertNormCAD.Engines
                 {
                     ["Логических_процессоров"] = profile.Hardware.LogicalProcessors.ToString(CultureInfo.InvariantCulture),
                     ["Физических_ядер"] = profile.Hardware.PhysicalCores.ToString(CultureInfo.InvariantCulture),
-                    ["GPU_VRAM_МБ"] = profile.Hardware.NvidiaDedicatedVramMb.ToString(CultureInfo.InvariantCulture),
+                    ["GPU_VRAM_МБ"] = profile.Hardware.DedicatedGpuMemoryMb.ToString(CultureInfo.InvariantCulture),
                     ["Профиль_нагрузки"] = profile.Name,
                     ["COLMAP_потоки_максимум"] = profile.WorkerThreads.ToString(CultureInfo.InvariantCulture),
                     ["Job_Object_CPU_лимит_процент"] = profile.CpuLimitPercent.ToString(CultureInfo.InvariantCulture),
@@ -129,7 +129,7 @@ namespace ExpertNormCAD.Engines
             catch { }
 
             var profile = Hce600PowerProfilePolicy.Resolve(AppSettingsManager.Current.Hce600PowerProfile);
-            return $"CPU {profile.Hardware.PhysicalCores} физических ядер / {profile.Hardware.LogicalProcessors} логических потоков; профиль {profile.Name}; потолок CPU ≤{profile.CpuLimitPercent}%; COLMAP/OpenMVS до {profile.WorkerThreads} потоков; NVIDIA VRAM {profile.Hardware.NvidiaDedicatedVramMb / 1024.0:F1} ГБ; {ram}; {disk}; GPU compute: CPU-only backend, CUDA отключён.";
+            return $"CPU {profile.Hardware.PhysicalCores} физических ядер / {profile.Hardware.LogicalProcessors} логических потоков; профиль {profile.Name}; потолок CPU ≤{profile.CpuLimitPercent}%; COLMAP/OpenMVS до {profile.WorkerThreads} потоков; выделенная память GPU {profile.Hardware.DedicatedGpuMemoryMb / 1024.0:F1} ГБ; {ram}; {disk}; GPU compute: CPU-only backend, CUDA отключён.";
         }
 
         public static ComputerPerformanceMonitor Start(string operation, Action<string>? snapshotCallback = null)
