@@ -18,6 +18,29 @@ static void Require(bool condition, string message)
     if (!condition) throw new InvalidOperationException(message);
 }
 
+static void TestHce600PowerProfilePolicy()
+{
+    var autoWorkstation = Hce600PowerProfilePolicy.Resolve("Auto", 16, 8, 12288);
+    Require(autoWorkstation.Key == Hce600PowerProfilePolicy.WorkstationMaximum &&
+            autoWorkstation.CpuLimitPercent == 90 && autoWorkstation.WorkerThreads == 14,
+        "Auto must select the 90% workstation profile on 8-core/16-thread hardware with 12 GB dedicated NVIDIA VRAM.");
+
+    var autoLaptop = Hce600PowerProfilePolicy.Resolve("Auto", 16, 8, 4096);
+    Require(autoLaptop.Key == Hce600PowerProfilePolicy.LaptopSafe &&
+            autoLaptop.CpuLimitPercent == 60 && autoLaptop.WorkerThreads == 8,
+        "Auto must select the 60% laptop profile when dedicated GPU VRAM is below 6 GB.");
+
+    var laptop = Hce600PowerProfilePolicy.Resolve("LaptopSafe", 16, 8, 12288);
+    Require(laptop.CpuLimitPercent == 60 && laptop.WorkerThreads == 8 &&
+            laptop.AllowedLogicalProcessors == 8 && laptop.Priority == "Normal",
+        "Manual LaptopSafe must enforce 60%, at most eight worker threads, and Normal priority.");
+
+    var workstation = Hce600PowerProfilePolicy.Resolve("WorkstationMaximum", 16, 8, 12288);
+    Require(workstation.CpuLimitPercent == 90 && workstation.WorkerThreads == 14 &&
+            workstation.AllowedLogicalProcessors == 16 && workstation.Priority == "Normal",
+        "Manual WorkstationMaximum must enforce 90%, ProcessorCount-2 workers, and Normal priority.");
+}
+
 string root = Path.Combine(Path.GetTempPath(), "Hce600Regression_" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(root);
 try
@@ -25,6 +48,7 @@ try
     Hce600GlobalGraphRegression.Run(root);
     TestPhotoFilter(root);
     TestPhotogrammetryWatchdogPolicy();
+    TestHce600PowerProfilePolicy();
     TestGroundOpenMvsDensifyPolicy(root);
     TestSmartFrameFilter(root);
     TestGeoreference(root);
