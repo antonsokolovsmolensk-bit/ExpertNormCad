@@ -65,7 +65,7 @@ public static partial class Hce600BlockStitchEngine
             throw new ArgumentException("Pooled feature extraction paths must be non-empty.");
         if (threads < 1 || maxFeatures < 500)
             throw new ArgumentOutOfRangeException(nameof(threads));
-        threads = Hce600LaptopComputePolicy.ClampColmapThreads(threads, AppSettingsManager.Current.Hce600BalancedModeEnabled);
+        threads = Math.Clamp(threads, 1, Hce600PowerProfilePolicy.Resolve(AppSettingsManager.Current.Hce600PowerProfile).WorkerThreads);
         return new[]
         {
             "feature_extractor", "--database_path", databasePath, "--image_path", imagePath,
@@ -90,7 +90,7 @@ public static partial class Hce600BlockStitchEngine
         string sourceRoot, string outputRoot, CancellationToken token,
         IProgress<string>? progress = null, Hce600PooledBlockPlanner.Options? pooledOptions = null) =>
         RunPooledAsync(sourceRoot, outputRoot, matcherOverlap: 8, maxFeatures: 6000,
-            threads: Math.Clamp(Environment.ProcessorCount, 1, 8), token: token, progress: progress,
+            threads: Hce600PowerProfilePolicy.Resolve(AppSettingsManager.Current.Hce600PowerProfile).WorkerThreads, token: token, progress: progress,
             resumeOnly: false, pooledOptions: pooledOptions, explicitReplan: true, planOnly: true);
 
     /// <summary>Returns active camera QA tolerances, falling back to geodetic defaults.</summary>
@@ -184,9 +184,9 @@ public static partial class Hce600BlockStitchEngine
         }
         // Enforce profile detection inside the engine too; direct API callers cannot force UAV settings onto HCE600 inputs.
         captureProfile = Hce600CaptureProfileResolver.Resolve(source, captureProfile);
-        bool balancedMode = AppSettingsManager.Current.Hce600BalancedModeEnabled;
-        threads = Hce600LaptopComputePolicy.ClampColmapThreads(threads, balancedMode);
-        progress?.Report($"Профиль {(balancedMode ? "Balanced" : "Laptop Safe")}: COLMAP до {threads} рабочих потоков; OpenMVS до {Hce600LaptopComputePolicy.MaxOpenMvsWorkerThreads}; геометрия и набор кадров не сокращаются.");
+        var powerProfile = Hce600PowerProfilePolicy.Resolve(AppSettingsManager.Current.Hce600PowerProfile);
+        threads = Math.Clamp(threads, 1, powerProfile.WorkerThreads);
+        progress?.Report($"Профиль {powerProfile.Name}: CPU ≤{powerProfile.CpuLimitPercent}%; COLMAP/OpenMVS до {threads} рабочих потоков; геометрия и набор кадров не сокращаются.");
         if (explicitReplan)
         {
             for (DirectoryInfo? ancestor = new DirectoryInfo(output); ancestor != null; ancestor = ancestor.Parent)
