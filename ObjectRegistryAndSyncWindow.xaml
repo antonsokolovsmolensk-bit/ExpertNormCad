@@ -1,0 +1,165 @@
+<Window x:Class="ExpertNormCAD.ObjectRegistryAndSyncWindow"
+       xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="🏢 Реестр объектов, Администрирование и Центр обновлений (Сервер ↔ ПК)"
+        Width="980" Height="600" WindowStartupLocation="CenterOwner"
+        Background="#12151B" Foreground="White">
+    <Grid Margin="12">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="380"/>
+            <ColumnDefinition Width="12"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+
+        <!-- Левая колонка: Реестр объектов компании -->
+        <Border Grid.Column="0" Background="#161A22" BorderBrush="#2D3748" BorderThickness="1" CornerRadius="6" Padding="10">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <StackPanel Grid.Row="0" Margin="0,0,0,8">
+                    <TextBlock Text="РЕЕСТР ОБЪЕКТОВ КОМПАНИИ" FontWeight="Bold" FontSize="12" Foreground="#93C5FD" Margin="0,0,0,6"/>
+                    <StackPanel Orientation="Horizontal">
+                        <Button x:Name="BtnNewObject" Content="➕ Новый объект" Click="BtnNewObject_Click" Background="#059669" Foreground="White" FontWeight="Bold" Padding="8,4" Margin="0,0,6,0"/>
+                        <Button x:Name="BtnOpenObject" Content="📂 Открыть выбранный" Click="BtnOpenObject_Click" Background="#2563EB" Foreground="White" FontWeight="Bold" Padding="8,4"/>
+                        <Button x:Name="BtnOpenTasksDispatch" Content="📋 Задачи и отправка (MAX / WhatsApp / Почта)" Click="BtnOpenTasksDispatch_Click" Background="#7C3AED" Foreground="White" FontWeight="Bold" Padding="8,4" Margin="6,0,0,0"/>
+                    </StackPanel>
+                </StackPanel>
+
+                <ListBox x:Name="LstObjects" Grid.Row="1" SelectionChanged="LstObjects_SelectionChanged" Background="#1E2430" Foreground="White" BorderBrush="#334155">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel Margin="3">
+                                <TextBlock FontWeight="Bold" Foreground="#38BDF8">
+                                    <Run Text="["/><Run Text="{Binding Code}"/><Run Text="] "/><Run Text="{Binding Name}"/>
+                                </TextBlock>
+                                <TextBlock Text="{Binding ServerFolderPath}" FontSize="10" Foreground="#94A3B8" TextTrimming="CharacterEllipsis"/>
+                            </StackPanel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+
+                <!-- Карточка параметров выбранного объекта -->
+                <StackPanel Grid.Row="2" Margin="0,8,0,0">
+                    <TextBlock Text="Шифр и название объекта:" FontSize="11" Foreground="#94A3B8"/>
+                    <Grid Margin="0,2,0,4">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="90"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="TbObjCode" Grid.Column="0" Margin="0,0,4,0" Padding="4" Background="#1E2430" Foreground="White"/>
+                        <TextBox x:Name="TbObjName" Grid.Column="1" Padding="4" Background="#1E2430" Foreground="White"/>
+                    </Grid>
+                    <TextBlock Text="Папка объекта на общем сервере:" FontSize="11" Foreground="#94A3B8"/>
+                    <Grid Margin="0,2,0,6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="34"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="TbServerFolder" Grid.Column="0" Padding="4" Background="#1E2430" Foreground="White"/>
+                        <Button Content="..." Grid.Column="1" Click="BtnBrowseServerFolder_Click" Margin="4,0,0,0"/>
+                    </Grid>
+                    <Button Content="💾 Сохранить карточку объекта" Click="BtnSaveObjectCard_Click" Background="#334155" Foreground="White" Padding="6,4"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Правая колонка: Центр обновлений по объекту + Ревизия колодцев GoPro -->
+        <Grid Grid.Column="2">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="10"/>
+                <RowDefinition Height="240"/>
+            </Grid.RowDefinitions>
+
+            <!-- Центр обновлений (диалог изменений на сервере и ПК) -->
+            <Border Grid.Row="0" Background="#161A22" BorderBrush="#2D3748" BorderThickness="1" CornerRadius="6" Padding="10">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <DockPanel Grid.Row="0" Margin="0,0,0,6">
+                        <Button Content="🔄 Проверить сейчас" Click="BtnCheckUpdates_Click" HorizontalAlignment="Right" Background="#334155" Foreground="White" Padding="8,3"/>
+                        <TextBlock Text="🔔 ДОСТУПНЫЕ ОБНОВЛЕНИЯ ПО ОБЪЕКТУ (СЕРВЕР И БАЗА ПК)" FontWeight="Bold" FontSize="12" Foreground="#FBBF24" VerticalAlignment="Center"/>
+                    </DockPanel>
+
+                    <!-- Подключение к серверу Seafile (через VPN Pritunl) -->
+                    <StackPanel Grid.Row="1" Margin="0,0,0,8">
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                            <Button x:Name="BtnSeaConnect" Content="🔌 Подключиться к серверу" Click="BtnSeaConnect_Click" Background="#0EA5E9" Foreground="White" FontWeight="Bold" Padding="8,3" Margin="0,0,6,0"/>
+                            <ComboBox x:Name="CmbSeaLibs" Width="240" SelectionChanged="CmbSeaLibs_SelectionChanged" ToolTip="Библиотеки на сервере Seafile"/>
+                            <Button x:Name="BtnSeaUp" Content="⬆" Click="BtnSeaUp_Click" Background="#334155" Foreground="White" Padding="8,3" Margin="6,0,0,0" ToolTip="На уровень выше"/>
+                            <Button x:Name="BtnSeaRefresh" Content="⟳" Click="BtnSeaRefresh_Click" Background="#334155" Foreground="White" Padding="8,3" Margin="4,0,0,0" ToolTip="Обновить список"/>
+                            <TextBlock x:Name="TbSeaPath" Text="/" Foreground="#93C5FD" FontSize="11" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                        </StackPanel>
+                        <ListBox x:Name="LstSeaFiles" Height="120" Background="#1E2430" Foreground="White" BorderBrush="#334155" MouseDoubleClick="LstSeaFiles_MouseDoubleClick">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel Orientation="Horizontal" Margin="2">
+                                        <TextBlock Text="{Binding Type}" FontWeight="Bold" Foreground="#34D399" Width="46"/>
+                                        <TextBlock Text="{Binding Name}" Width="280" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="{Binding Size, StringFormat={}{0:N0} Б}" Foreground="#94A3B8" FontSize="11" Width="100"/>
+                                        <TextBlock Text="{Binding Modified, StringFormat=dd.MM.yyyy HH:mm}" Foreground="#94A3B8" FontSize="11"/>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                        <Button x:Name="BtnSeaDownload" Content="⬇ Скачать выбранное в папку объекта" Click="BtnSeaDownload_Click" Background="#059669" Foreground="White" FontWeight="Bold" Padding="8,3" Margin="0,4,0,0" HorizontalAlignment="Right"/>
+                    </StackPanel>
+
+                    <ListBox x:Name="LstUpdates" Grid.Row="2" Background="#1E2430" Foreground="White" BorderBrush="#334155">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Orientation="Horizontal" Margin="2">
+                                    <CheckBox IsChecked="{Binding IsSelected}" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{Binding Category}" FontWeight="Bold" Foreground="#34D399" Width="155"/>
+                                    <TextBlock Text="{Binding Title}" Foreground="White" Width="210" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Text="{Binding FullPath}" Foreground="#93C5FD" FontSize="11" Width="230" TextTrimming="CharacterEllipsis" ToolTip="{Binding FullPath}"/>
+                                    <TextBlock Text="{Binding ModifiedTime, StringFormat=dd.MM.yyyy HH:mm}" Foreground="#94A3B8" FontSize="11" Margin="6,0,0,0"/>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+
+                    <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+                        <Button Content="📂 Открыть папку в Проводнике" Click="BtnOpenUpdateFolder_Click" Background="#334155" Foreground="White" Padding="10,5" Margin="0,0,8,0"/>
+                        <Button Content="✅ Принять выбранные обновления и загрузить в проект" Click="BtnApplyUpdates_Click" Background="#059669" Foreground="White" FontWeight="Bold" Padding="12,5"/>
+                    </StackPanel>
+
+                </Grid>
+            </Border>
+
+            <!-- Ревизия колодцев по видео GoPro (GPS) -->
+            <Border Grid.Row="2" Background="#161A22" BorderBrush="#2D3748" BorderThickness="1" CornerRadius="6" Padding="10">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <DockPanel Grid.Row="0" Margin="0,0,0,6">
+                        <TextBlock Text="🕳 РЕВИЗИЯ КОЛОДЦЕВ ПО ВИДЕО GOPRO (GPS МСК-25)" FontWeight="Bold" FontSize="12" Foreground="#38BDF8" VerticalAlignment="Center"/>
+                        <Button Content="▶ Открыть видео выбранного колодца" Click="BtnPlayWellVideo_Click" HorizontalAlignment="Right" Background="#2563EB" Foreground="White" Padding="8,3"/>
+                    </DockPanel>
+
+                    <DataGrid x:Name="GridWells" Grid.Row="1" AutoGenerateColumns="False" Background="#1E2430" Foreground="White" RowBackground="#1E2430" AlternatingRowBackground="#252C3B" GridLinesVisibility="Horizontal" HeadersVisibility="Column">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="№ Колодца" Binding="{Binding WellId}" Width="85"/>
+                            <DataGridTextColumn Header="Сеть" Binding="{Binding NetworkType}" Width="140"/>
+                            <DataGridTextColumn Header="Статус / Видео GoPro" Binding="{Binding Condition}" Width="180"/>
+                            <DataGridTextColumn Header="Глубина, м" Binding="{Binding DepthM}" Width="85"/>
+                            <DataGridTextColumn Header="Трубы / Примечание" Binding="{Binding PipesInfo}" Width="*"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </Grid>
+            </Border>
+        </Grid>
+    </Grid>
+</Window>

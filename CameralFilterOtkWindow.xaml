@@ -1,0 +1,152 @@
+﻿<Window x:Class="ExpertNormCAD.CameralFilterOtkWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Выборка → Фильтр и пакетный ОТК (Метрика / Семантика / Топология)"
+        Width="740" Height="560" WindowStartupLocation="CenterOwner"
+        Background="#0F172A" Foreground="#F8FAFC">
+    <Grid Margin="10">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="126"/>
+        </Grid.ColumnDefinitions>
+
+        <TabControl x:Name="TabsFilter" Grid.Column="0" Background="#0F172A" BorderBrush="#334155" Margin="0,0,8,0">
+            <TabItem Header="Первый объект">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="8">
+                        <TextBlock Text="Список кодов / наименований (Первый объект):" Foreground="#94A3B8" FontSize="11.5"/>
+                        <ListBox x:Name="LbFirstCodes" Height="86" Margin="0,4,0,6" Background="#1E293B" Foreground="#F8FAFC" BorderBrush="#475569"/>
+
+                        <WrapPanel Margin="0,0,0,8">
+                            <TextBox x:Name="TbCodeInput1" Width="110" Height="26" Padding="5,3" Margin="0,0,4,0"
+                                     Background="#1E293B" Foreground="#F8FAFC" BorderBrush="#475569" ToolTip="Введите код OBJ или наименование"/>
+                            <Button Content="Добавить..." Height="26" Margin="0,0,4,0" Click="AddCodeFromCatalog1_Click"/>
+                            <Button Content="С карты (пипетка)" Height="26" Margin="0,0,4,0" Click="PickCodeFromMap1_Click"/>
+                            <Button Content="Удалить" Height="26" Click="RemoveCode1_Click"/>
+                        </WrapPanel>
+
+                        <Border BorderBrush="#334155" BorderThickness="1" CornerRadius="4" Padding="8" Margin="0,0,0,8">
+                            <StackPanel>
+                                <TextBlock Text="Типы объектов и локализация:" Foreground="#38BDF8" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                                <WrapPanel Margin="0,0,0,6">
+                                    <Button Content="Только площадные (P)" Height="24" Margin="0,0,4,0" Click="QuickOnlyAreas_Click"/>
+                                    <Button Content="Только линейные (L)" Height="24" Margin="0,0,4,0" Click="QuickOnlyLines_Click"/>
+                                    <Button Content="Только здания" Height="24" Margin="0,0,4,0" Click="QuickOnlyBuildings_Click"/>
+                                    <Button Content="Все типы" Height="24" Click="QuickAllTypes_Click"/>
+                                </WrapPanel>
+                                <WrapPanel>
+                                    <CheckBox x:Name="ChkSign" Content="Знак (T)" IsChecked="True" Foreground="#F8FAFC" Margin="0,2,14,2"/>
+                                    <CheckBox x:Name="ChkLine" Content="Линия (L)" IsChecked="True" Foreground="#F8FAFC" Margin="0,2,14,2"/>
+                                    <CheckBox x:Name="ChkArea" Content="Область (P)" IsChecked="True" Foreground="#F8FAFC" Margin="0,2,14,2"/>
+                                    <CheckBox x:Name="ChkText" Content="Подпись (U)" IsChecked="True" Foreground="#F8FAFC" Margin="0,2,14,2"/>
+                                    <CheckBox x:Name="ChkCurve" Content="Кривая" IsChecked="True" Foreground="#F8FAFC" Margin="0,2,14,2"/>
+                                    <CheckBox x:Name="ChkGroup" Content="Группа" IsChecked="True" Foreground="#F8FAFC" Margin="0,2,0,2"/>
+                                </WrapPanel>
+                                <WrapPanel Margin="0,6,0,0">
+                                    <CheckBox x:Name="ChkLineClosed" Content="Линия замкнутая" IsChecked="True" Foreground="#CBD5E1" Margin="0,0,14,0"/>
+                                    <CheckBox x:Name="ChkLineOpen" Content="Линия разомкнутая" IsChecked="True" Foreground="#CBD5E1" Margin="0,0,14,0"/>
+                                    <CheckBox x:Name="ChkNodes" Content="Узлы" IsChecked="True" Foreground="#CBD5E1" Margin="0,0,14,0"/>
+                                    <CheckBox x:Name="ChkEdges" Content="Рёбра" IsChecked="True" Foreground="#CBD5E1"/>
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border BorderBrush="#334155" BorderThickness="1" CornerRadius="4" Padding="8" Margin="0,0,0,8">
+                            <StackPanel>
+                                <TextBlock Text="Семантика (характеристики и наименование):" Foreground="#38BDF8" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                                <WrapPanel>
+                                    <TextBox x:Name="TbSemCode" Width="90" Height="26" Padding="5,3" Margin="0,0,6,0"
+                                             Background="#1E293B" Foreground="#F8FAFC" BorderBrush="#475569" ToolTip="Код характеристики (напр. 9, 4, Z) или пусто = любая"/>
+                                    <ComboBox x:Name="CmbSemOp" Width="130" Height="26" SelectedIndex="0" Margin="0,0,6,0"
+                                              Background="#1E293B" Foreground="#F8FAFC" BorderBrush="#475569">
+                                        <ComboBoxItem Tag="Any" Content="Не проверять"/>
+                                        <ComboBoxItem Tag="Exists" Content="Наличие"/>
+                                        <ComboBoxItem Tag="Missing" Content="Отсутствие"/>
+                                        <ComboBoxItem Tag="Equals" Content="= (равно)"/>
+                                        <ComboBoxItem Tag="NotEquals" Content="≠ (не равно)"/>
+                                        <ComboBoxItem Tag="Contains" Content="Содержит текст"/>
+                                    </ComboBox>
+                                    <TextBox x:Name="TbSemValue" Width="210" Height="26" Padding="5,3"
+                                             Background="#1E293B" Foreground="#F8FAFC" BorderBrush="#475569" ToolTip="Значение или текст наименования"/>
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <WrapPanel>
+                            <TextBlock Text="Фрагмент:" VerticalAlignment="Center" Margin="0,0,6,0" Foreground="#CBD5E1"/>
+                            <ComboBox x:Name="CmbFragment" Width="160" Height="26" SelectedIndex="0" Margin="0,0,14,0"
+                                      Background="#1E293B" Foreground="#F8FAFC" BorderBrush="#475569">
+                                <ComboBoxItem Tag="Map" Content="Карта целиком"/>
+                                <ComboBoxItem Tag="Rect" Content="Прямоугольник"/>
+                                <ComboBoxItem Tag="Poly" Content="Полигон"/>
+                            </ComboBox>
+                            <TextBlock Text="Точки:" VerticalAlignment="Center" Margin="0,0,6,0" Foreground="#CBD5E1"/>
+                            <ComboBox x:Name="CmbPointPos" Width="180" Height="26" SelectedIndex="0"
+                                      Background="#1E293B" Foreground="#F8FAFC" BorderBrush="#475569">
+                                <ComboBoxItem Tag="All" Content="Все точки"/>
+                                <ComboBoxItem Tag="Any" Content="Любая точка / пересечение"/>
+                                <ComboBoxItem Tag="First" Content="Первая точка"/>
+                                <ComboBoxItem Tag="Last" Content="Последняя точка"/>
+                                <ComboBoxItem Tag="FirstOrLast" Content="Первая или последняя"/>
+                            </ComboBox>
+                        </WrapPanel>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem Header="Второй объект">
+                <StackPanel Margin="8">
+                    <TextBlock Text="Список кодов / наименований (Второй объект для парного отношения):" Foreground="#94A3B8" FontSize="11.5"/>
+                    <ListBox x:Name="LbSecondCodes" Height="110" Margin="0,4,0,6" Background="#1E293B" Foreground="#F8FAFC" BorderBrush="#475569"/>
+                    <WrapPanel>
+                        <TextBox x:Name="TbCodeInput2" Width="130" Height="26" Padding="5,3" Margin="0,0,6,0"
+                                 Background="#1E293B" Foreground="#F8FAFC" BorderBrush="#475569"/>
+                        <Button Content="Добавить из Легенды..." Height="26" Margin="0,0,6,0" Click="AddCodeFromCatalog2_Click"/>
+                        <Button Content="Удалить" Height="26" Click="RemoveCode2_Click"/>
+                    </WrapPanel>
+                </StackPanel>
+            </TabItem>
+
+            <TabItem Header="Метрика и Отношение">
+                <StackPanel Margin="8">
+                    <TextBlock Text="Геометрические и топологические условия метрики:" Foreground="#38BDF8" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                    <WrapPanel Margin="0,0,0,6">
+                        <CheckBox x:Name="ChkPtCount" Content="Количество точек:" Foreground="#F8FAFC" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                        <ComboBox x:Name="CmbPtOp" Width="64" Height="26" SelectedIndex="0" Margin="0,0,6,0" Background="#1E293B" Foreground="#F8FAFC">
+                            <ComboBoxItem Content="&lt;"/><ComboBoxItem Content="&gt;"/><ComboBoxItem Content="="/>
+                        </ComboBox>
+                        <TextBox x:Name="TbPtCount" Text="3" Width="60" Height="26" Padding="5,3" Background="#1E293B" Foreground="#F8FAFC"/>
+                    </WrapPanel>
+                    <WrapPanel Margin="0,0,0,6">
+                        <CheckBox x:Name="ChkMinEdge" Content="Мин. длина ребра &lt; (м):" Foreground="#F8FAFC" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                        <TextBox x:Name="TbMinEdge" Text="0.05" Width="70" Height="26" Padding="5,3" Margin="0,0,14,0" Background="#1E293B" Foreground="#F8FAFC"/>
+                        <CheckBox x:Name="ChkSharpAngle" Content="Резкий поворот &lt; (град.):" Foreground="#F8FAFC" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                        <TextBox x:Name="TbSharpAngle" Text="25" Width="60" Height="26" Padding="5,3" Background="#1E293B" Foreground="#F8FAFC"/>
+                    </WrapPanel>
+                    <WrapPanel Margin="0,0,0,8">
+                        <CheckBox x:Name="ChkZeroZ" Content="Отметка Z = 0 (отсутствует высота)" Foreground="#F8FAFC"/>
+                    </WrapPanel>
+                    <TextBlock Text="Отношение между Первым и Вторым объектом:" Foreground="#38BDF8" FontWeight="SemiBold" Margin="0,4,0,4"/>
+                    <ComboBox x:Name="CmbRelation" Height="28" SelectedIndex="0" Background="#1E293B" Foreground="#F8FAFC" BorderBrush="#475569">
+                        <ComboBoxItem Tag="None" Content="— (не задано, проверка только первого объекта)"/>
+                        <ComboBoxItem Tag="IntersectNoNode" Content="Пересечение линий без общей точки (узла)"/>
+                        <ComboBoxItem Tag="IntersectWithNode" Content="Пересечение с общей точкой"/>
+                        <ComboBoxItem Tag="SnapGap" Content="Примыкание / недовод в пределах допуска (м)"/>
+                        <ComboBoxItem Tag="InsideFirst" Content="Вхождение внутрь контура (полигона)"/>
+                    </ComboBox>
+                    <TextBlock x:Name="TxtFilterResultSummary" Margin="0,10,0,0" Foreground="#22C55E" FontSize="12" Text="Готово к поиску по объектам карты."/>
+                </StackPanel>
+            </TabItem>
+        </TabControl>
+
+        <StackPanel Grid.Column="1">
+            <Button Content="Загрузить ОТК..." Height="30" Margin="0,0,0,5" Click="LoadOtkPreset_Click"/>
+            <Button Content="Сохранить ОТК..." Height="30" Margin="0,0,0,5" Click="SaveOtkPreset_Click"/>
+            <Button Content="Очистить" Height="30" Margin="0,0,0,5" Click="ClearFilter_Click"/>
+            <Button Content="[1] &lt;-&gt;" Height="30" Margin="0,0,0,12" ToolTip="Поменять местами Первый и Второй объект" Click="SwapObjects_Click"/>
+            <Button Content="Применить" Height="34" Margin="0,0,0,6" Background="#1D4ED8" BorderBrush="#38BDF8" FontWeight="SemiBold" Click="ApplyFilter_Click"/>
+            <Button Content="В таблицу DBF..." Height="30" Margin="0,0,0,12" Click="ExportHitsDbf_Click"/>
+            <Button Content="Закрыть" Height="30" Click="Close_Click"/>
+        </StackPanel>
+    </Grid>
+</Window>

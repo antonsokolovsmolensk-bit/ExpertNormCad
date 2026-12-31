@@ -1,0 +1,1815 @@
+using ExpertNormCAD.Core;
+using SkiaSharp;
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Net.NetworkInformation;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace ExpertNormCAD.Engines
+{
+    public delegate void ProgressCallback(string message);
+
+    public sealed class Mesh3DTriangle
+    {
+        public (double X, double Y, double Z) V1 { get; set; }
+        public (double X, double Y, double Z) V2 { get; set; }
+        public (double X, double Y, double Z) V3 { get; set; }
+        public byte R { get; set; } = 160;
+        public byte G { get; set; } = 165;
+        public byte B { get; set; } = 175;
+    }
+
+    public sealed class PhotogrammetryBlock
+    {
+        public int BlockIndex { get; set; }
+        public string Title { get; set; } = string.Empty;
+        public FieldMediaItem[] Frames { get; set; } = Array.Empty<FieldMediaItem>();
+        public (double X, double Y)[] BoundsPolygon { get; set; } = Array.Empty<(double X, double Y)>();
+        public bool IsQueuedForNight { get; set; } = true;
+        public bool IsCompleted { get; set; }
+        public string StatusText { get; set; } = "Ожидает";
+        public string ResultOrthoPath { get; set; } = string.Empty;
+    }
+
+    public sealed class DxfControlPoint
+    {
+        public string Kind { get; set; } = string.Empty;
+        public double E { get; set; }
+        public double N { get; set; }
+        public double Z { get; set; }
+
+        /// <summary>Точка реально участвовала в посадке модели (нашла пару в облаке).</summary>
+        public bool UsedForTie { get; set; }
+
+        /// <summary>Остаток после применения поправки, метры.</summary>
+        public double ResidualM { get; set; }
+    }
+
+    public sealed class DjiXmpTelemetry
+    {
+        public bool HasXmp { get; set; }
+        public double GimbalYawDeg { get; set; }
+        public double GimbalPitchDeg { get; set; } = -90.0;
+        public double RelativeAltM { get; set; } = 85.0;
+    }
+
+    internal sealed class CameraMskMeta
+    {
+        public double X;
+        public double Y;
+        public double Alt;
+        public double YawDeg;
+        public bool HasXmp;
+    }
+
+    /// <summary>Тип источника съёмки. Определяет модель объектива для COLMAP и рабочее разрешение кадра.</summary>
+    public enum CaptureSourceKind
+    {
+        NadirDrone = 0,   // надирные снимки БПЛА (DJI / Геоскан / Autel) — нормальный объектив с небольшой дисторсией
+        ActionWide = 1,   // экшн-камеры GoPro / Insta360 в обычном JPG — широкий угол, сильный фишай
+        Panorama360 = 2,  // сферические панорамы 2:1, .360, .insp — отдельный конвейер нарезки, в сшивку пока не идут
+        Unknown = 3
+    }
+
+    /// <summary>
+    /// Профиль камеры для одного источника. Раньше все кадры шли в COLMAP с одной моделью SIMPLE_RADIAL,
+    /// из-за чего панорамы и фишай GoPro сшивались как плоские пинейро-кадры и рассыпались в «конфетти».
+    /// </summary>
+    public sealed class SourceCameraProfile
+    {
+        public CaptureSourceKind Kind = CaptureSourceKind.Unknown;
+        public string ColmapCameraModel = "OPENCV";  // OPENCV / OPENCV_FISHEYE / SIMPLE_RADIAL
+        public int TargetWidth = 2400;               // рабочее разрешение кадра (ширина)
+        public int MaxFeatures = 12000;              // --SiftExtraction.max_num_features
+        public double MatcherDistanceM = 110.0;      // --SpatialMatching.max_distance
+        public int MatcherNeighbors = 35;            // --SpatialMatching.max_num_neighbors
+        public bool UsesSpatialMatcher = true;
+
+        public string KindTitle =>
+            Kind == CaptureSourceKind.NadirDrone ? "БПЛА (надир)" :
+            Kind == CaptureSourceKind.ActionWide ? "GoPro / широкая камера" :
+            Kind == CaptureSourceKind.Panorama360 ? "Панорама 360°" : "неизвестный источник";
+
+        /// <summary>Для панорам сшивка пока не выполняется — нужен конвейер нарезки кубических ракурсов.</summary>
+        public bool IsReconstructable => Kind != CaptureSourceKind.Panorama360;
+    }
+
+    internal sealed class CameraPoseInfo
+    {
+        public string FileName = string.Empty;
+        public double Cx;
+        public double Cy;
+        public double Cz;
+        public double CamYawRad;
+        public double MskE;
+        public double MskN;
+        public double Alt;
+        public double XmpYawDeg;
+        public bool HasXmp;
+    }
+
+    internal sealed class ProjectedQuadInfo
+    {
+        public string FilePath = string.Empty;
+        public SKPoint[] QuadMsk = Array.Empty<SKPoint>();
+    }
+
+    public static class PhotogrammetryEngine
+    {
+        public static List<Mesh3DTriangle> LoadedMeshTriangles { get; } = new List<Mesh3DTriangle>();
+        public static List<(double X, double Y)> FragmentLassoPolygon { get; } = new List<(double X, double Y)>();
+        public static List<List<(double X, double Y)>> CompletedFragmentPolygons { get; } = new List<List<(double X, double Y)>>();
+        public static List<PhotogrammetryBlock> PolygonBlocks { get; } = new List<PhotogrammetryBlock>();
+        public static List<DxfControlPoint> DxfControlPoints { get; } = new List<DxfControlPoint>();
+        public static List<OrthophotoLayer> BakedOrthophotos { get; } = new List<OrthophotoLayer>();
+
+        public static string ActiveSourceFilter { get; set; } = "DRONE";
+
+        /// <summary>Сколько опорных точек (люк / угол дома / угол бордюра) реально уточнили посадку.</summary>
+        public static int LastGcpUsed { get; private set; }
+        public static double LastGcpShiftE { get; private set; }
+        public static double LastGcpShiftN { get; private set; }
+        public static double LastGcpVerticalOffset { get; private set; }
+        public static int LastGcpPointsZ { get; private set; }
+        public static double LastGcpRmsM { get; private set; }
+        public static SKBitmap? HighResTerrainTexture { get; private set; }
+        public static (double MinE, double MaxE, double MinN, double MaxN) TerrainTextureBounds { get; set; }
+
+        private static volatile bool _cancelRequested;
+        private static Process? _activeProcess;
+
+        public static void CancelReconstruction()
+        {
+            _cancelRequested = true;
+            try
+            {
+                if (_activeProcess != null && !_activeProcess.HasExited)
+                    _activeProcess.Kill(entireProcessTree: true);
+            }
+            catch { }
+        }
+
+        public static bool IsPointInLasso(double x, double y)
+        {
+            if (FragmentLassoPolygon.Count < 3) return true;
+            bool inside = false;
+            for (int i = 0, j = FragmentLassoPolygon.Count - 1; i < FragmentLassoPolygon.Count; j = i++)
+            {
+                var pi = FragmentLassoPolygon.ElementAt(i);
+                var pj = FragmentLassoPolygon.ElementAt(j);
+                if (((pi.Y > y) != (pj.Y > y)) && (x < (pj.X - pi.X) * (y - pi.Y) / ((pj.Y - pi.Y) + 1e-12) + pi.X))
+                    inside = !inside;
+            }
+            return inside;
+        }
+        public static FieldMediaItem[] GetMediaInFragmentOrAll(UnifiedProjectModel project)
+        {
+            var all = FieldMediaEngine.LoadedMedia;
+            if (FragmentLassoPolygon.Count >= 3)
+                return all.Where(m => IsPointInLasso(m.MskX + FieldMediaEngine.GpsOffsetMsk25.ShiftE, m.MskY + FieldMediaEngine.GpsOffsetMsk25.ShiftN)).ToArray();
+            if (project.ProjectBoundaryPolygon.Count >= 3)
+                return all.Where(m => project.IsPointInsideProjectBoundary(m.MskX + FieldMediaEngine.GpsOffsetMsk25.ShiftE, m.MskY + FieldMediaEngine.GpsOffsetMsk25.ShiftN, 25.0)).ToArray();
+            return all.ToArray();
+        }
+
+        public static FieldMediaItem[] PreparePolygonFrames(
+      UnifiedProjectModel project,
+      bool onlyDrones,
+      int? targetCount = null)
+        {
+            var raw = GetMediaInFragmentOrAll(project)
+                .Where(m => File.Exists(m.FilePath))
+                .ToArray();
+
+            raw = onlyDrones
+                ? raw.Where(m => DetectSessionCategoryByFolder(m) == "Полёты БПЛА").ToArray()
+                : raw.Where(m => DetectSessionCategoryByFolder(m) != "Полёты БПЛА").ToArray();
+
+            if (raw.Length <= 3) return raw;
+
+            // 1. Убираем дубликаты и панорамы 2:1 ДО группировки по дню съёмки
+            var cleanWithDate = new ArrayList();
+            var seenSignatures = new Hashtable(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in raw.OrderBy(m => m.FilePath, StringComparer.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    var fi = new FileInfo(item.FilePath);
+                    DateTime capTime = ReadExifCaptureTime(item.FilePath);
+                    string sig = $"{fi.Length}_{capTime:yyyyMMdd_HHmmss}";
+                    if (seenSignatures.ContainsKey(sig)) continue;
+                    seenSignatures.Add(sig, true);
+
+                    if (onlyDrones)
+                    {
+                        using var codec = SKCodec.Create(item.FilePath);
+                        if (codec != null && (double)codec.Info.Width / Math.Max(1, codec.Info.Height) >= 1.85)
+                            continue;
+                    }
+                    cleanWithDate.Add((Item: item, CaptureDate: capTime.Date, CaptureTime: capTime));
+                }
+                catch { }
+            }
+
+            var typed = ((FieldMediaItem Item, DateTime CaptureDate, DateTime CaptureTime)[])cleanWithDate.ToArray(
+                typeof((FieldMediaItem Item, DateTime CaptureDate, DateTime CaptureTime)));
+            if (typed.Length <= 3)
+                return typed.Select(x => x.Item).ToArray();
+
+            // 2. Берём один актуальный день съёмки (все батареи этого дня), чтобы не смешивать разные недели на стройке
+            var bestDay = typed
+                .GroupBy(x => x.CaptureDate)
+                .Where(g => g.Count() >= 4)
+                .OrderByDescending(g => g.Count())
+                .ThenByDescending(g => g.Key)
+                .FirstOrDefault();
+
+            raw = bestDay != null
+                ? bestDay.OrderBy(x => x.CaptureTime).Select(x => x.Item).ToArray()
+                : typed.OrderBy(x => x.CaptureTime).Select(x => x.Item).ToArray();
+
+            // 3. Отбираем равномерно распределённые кадры с шагом >= 5.0 м по всей площади полигона
+            double hoverRadius = onlyDrones ? 5.0 : 1.5;
+            var uniqueList = new ArrayList();
+            foreach (var cand in raw)
+            {
+                bool tooClose = false;
+                foreach (FieldMediaItem u in uniqueList)
+                {
+                    if (Hypot(u.MskX - cand.MskX, u.MskY - cand.MskY) < hoverRadius)
+                    {
+                        tooClose = true;
+                        break;
+                    }
+                }
+                if (!tooClose) uniqueList.Add(cand);
+            }
+
+            var uniqueArr = (FieldMediaItem[])uniqueList.ToArray(typeof(FieldMediaItem));
+            int maxAutoLimit = targetCount ?? 220;
+            if (maxAutoLimit >= uniqueArr.Length)
+                return uniqueArr;
+
+            int want = Math.Clamp(maxAutoLimit, 4, uniqueArr.Length);
+            var selected = new ArrayList { uniqueArr.First() };
+            var pool = new ArrayList(uniqueArr.Skip(1).ToArray());
+
+            while (selected.Count < want && pool.Count > 0)
+            {
+                int bestIdx = 0;
+                double maxMinDist = -1.0;
+                for (int i = 0; i < pool.Count; i++)
+                {
+                    var p = (FieldMediaItem)pool[i]!;
+                    double minDistToSel = double.MaxValue;
+                    foreach (FieldMediaItem s in selected)
+                    {
+                        double d = Hypot(s.MskX - p.MskX, s.MskY - p.MskY);
+                        if (d < minDistToSel) minDistToSel = d;
+                    }
+                    if (minDistToSel > maxMinDist)
+                    {
+                        maxMinDist = minDistToSel;
+                        bestIdx = i;
+                    }
+                }
+                selected.Add(pool[bestIdx]);
+                pool.RemoveAt(bestIdx);
+            }
+
+            return ((FieldMediaItem[])selected.ToArray(typeof(FieldMediaItem)))
+                .OrderBy(m => ReadExifCaptureTime(m.FilePath))
+                .ToArray();
+        }
+
+
+        private static string DetectSessionCategoryByFolder(FieldMediaItem m)
+        {
+            string fullLow = (m.FilePath ?? string.Empty).ToLowerInvariant();
+            if (fullLow.Contains("gopro") || fullLow.Contains("insta") || fullLow.Contains("360") || fullLow.Contains("gsbu"))
+                return "Панорамы GoPro/Insta";
+            if (m.MediaType == "БПЛА" || fullLow.Contains("полет") || fullLow.Contains("полёт") || fullLow.Contains("fly") || fullLow.Contains("dji"))
+                return "Полёты БПЛА";
+            return "Панорамы GoPro/Insta";
+        }
+
+
+        /// <summary>
+        /// Определяет источник кадра: надир БПЛА, широкая экшн-камера или сферическая панорама.
+        /// Панораму 2:1 нельзя подавать в COLMAP как плоский кадр — она уходит в отдельный конвейер.
+        /// </summary>
+        public static SourceCameraProfile DetectSourceProfile(string filePath, out string reason)
+        {
+            string low = (filePath ?? string.Empty).ToLowerInvariant();
+            string ext = Path.GetExtension(low);
+
+            var profile = new SourceCameraProfile();
+
+            if (ext == ".insp" || ext == ".360")
+            {
+                profile.Kind = CaptureSourceKind.Panorama360;
+                reason = "сферическая панорама (" + ext + ")";
+                return ApplyProfileDefaults(profile);
+            }
+
+            int width = 0, height = 0;
+            double aspect = 0.0;
+            try
+            {
+                using var codec = SKCodec.Create(filePath);
+                if (codec != null)
+                {
+                    width = codec.Info.Width;
+                    height = codec.Info.Height;
+                    if (height > 0) aspect = (double)width / height;
+                }
+            }
+            catch { }
+
+            if (aspect >= 1.9)
+            {
+                profile.Kind = CaptureSourceKind.Panorama360;
+                reason = string.Format(CultureInfo.InvariantCulture, "панорама {0}x{1} (соотношение {2:0.00})", width, height, aspect);
+                return ApplyProfileDefaults(profile);
+            }
+
+            bool actionHint = low.Contains("gopro") || low.Contains("insta") || low.Contains("gsbu") || low.Contains("hero");
+            bool droneHint = low.Contains("dji") || low.Contains("mavic") || low.Contains("phantom") ||
+                             low.Contains("autel") || low.Contains("anafi") || low.Contains("geoscan") ||
+                             low.Contains("полет") || low.Contains("полёт") || low.Contains("fly");
+
+            if (actionHint && !droneHint)
+            {
+                profile.Kind = CaptureSourceKind.ActionWide;
+                reason = string.Format(CultureInfo.InvariantCulture, "широкий угол GoPro/Insta360 {0}x{1}", width, height);
+                return ApplyProfileDefaults(profile);
+            }
+
+            if (droneHint || aspect > 0.0)
+            {
+                profile.Kind = CaptureSourceKind.NadirDrone;
+                reason = string.Format(CultureInfo.InvariantCulture, "надир БПЛА {0}x{1}", width, height);
+                return ApplyProfileDefaults(profile);
+            }
+
+            profile.Kind = CaptureSourceKind.Unknown;
+            reason = "источник не распознан";
+            return ApplyProfileDefaults(profile);
+        }
+
+        /// <summary>Рабочие параметры COLMAP для конкретного типа источника.</summary>
+        private static SourceCameraProfile ApplyProfileDefaults(SourceCameraProfile profile)
+        {
+            switch (profile.Kind)
+            {
+                case CaptureSourceKind.NadirDrone:
+                    profile.ColmapCameraModel = "OPENCV";        // k1, k2, p1, p2 — честнее SIMPLE_RADIAL
+                    profile.TargetWidth = 2400;
+                    profile.MaxFeatures = 12000;
+                    profile.MatcherDistanceM = 110.0;
+                    profile.MatcherNeighbors = 35;
+                    break;
+
+                case CaptureSourceKind.ActionWide:
+                    profile.ColmapCameraModel = "OPENCV_FISHEYE"; // рыбий глаз: без этого стены «складываются»
+                    profile.TargetWidth = 3000;
+                    profile.MaxFeatures = 16000;
+                    profile.MatcherDistanceM = 70.0;
+                    profile.MatcherNeighbors = 50;
+                    break;
+
+                case CaptureSourceKind.Panorama360:
+                    profile.ColmapCameraModel = string.Empty;     // для панорамы модель не задаём
+                    profile.TargetWidth = 3600;
+                    profile.MaxFeatures = 16000;
+                    profile.MatcherDistanceM = 60.0;
+                    profile.MatcherNeighbors = 25;
+                    break;
+
+                default:
+                    profile.ColmapCameraModel = "OPENCV";
+                    profile.TargetWidth = 2400;
+                    profile.MaxFeatures = 12000;
+                    break;
+            }
+            return profile;
+        }
+
+        /// <summary>Полная строка аргументов feature_extractor с явной моделью объектива.</summary>
+        public static string BuildExtractorArgs(string dbPath, string imgDir, SourceCameraProfile profile)
+        {
+            string model = string.IsNullOrWhiteSpace(profile.ColmapCameraModel) ? "OPENCV" : profile.ColmapCameraModel;
+            return "feature_extractor --database_path \"" + dbPath + "\"" +
+                   " --image_path \"" + imgDir + "\"" +
+                   " --ImageReader.camera_model " + model +
+                   " --ImageReader.single_camera 1" +
+                   " --SiftExtraction.max_num_features " + profile.MaxFeatures;
+        }
+
+        /// <summary>Строки аргументов матчера: основной (пространственный) и запасной (sequential).</summary>
+        public static (string Primary, string Fallback) BuildMatcherArgs(string dbPath, SourceCameraProfile profile)
+        {
+            string distance = profile.MatcherDistanceM.ToString("0", CultureInfo.InvariantCulture);
+            string primary = profile.UsesSpatialMatcher
+                ? "spatial_matcher --database_path \"" + dbPath + "\"" +
+                  " --SpatialMatching.is_gps 0 --SpatialMatching.max_distance " + distance +
+                  " --SpatialMatching.max_num_neighbors " + profile.MatcherNeighbors
+                : "exhaustive_matcher --database_path \"" + dbPath + "\"";
+            string fallback = "sequential_matcher --database_path \"" + dbPath + "\"" +
+                              " --SequentialMatching.overlap 25 --SequentialMatching.quadratic_overlap 1";
+            return (primary, fallback);
+        }
+
+        /// <summary>
+        /// Разбивает кадры полигона по профилям. Смешивать источники в одной сшивке нельзя:
+        /// у GoPro и БПЛА разная модель объектива, bundle adjustment на общей камере ломается.
+        /// </summary>
+        public static Dictionary<CaptureSourceKind, List<FieldMediaItem>> GroupFramesByProfile(
+            IEnumerable<FieldMediaItem> frames,
+            out Dictionary<CaptureSourceKind, SourceCameraProfile> profiles,
+            out List<string> log)
+        {
+            profiles = new Dictionary<CaptureSourceKind, SourceCameraProfile>();
+            var groups = new Dictionary<CaptureSourceKind, List<FieldMediaItem>>();
+            var reasons = new Dictionary<CaptureSourceKind, string>();
+            log = new List<string>();
+
+            foreach (var frame in frames)
+            {
+                var profile = DetectSourceProfile(frame.FilePath, out string reason);
+                if (!groups.ContainsKey(profile.Kind))
+                {
+                    groups[profile.Kind] = new List<FieldMediaItem>();
+                    reasons[profile.Kind] = reason;
+                    profiles[profile.Kind] = profile;
+                }
+                groups[profile.Kind].Add(frame);
+            }
+
+            foreach (var pair in groups)
+            {
+                var profile = profiles[pair.Key];
+                log.Add(string.Format(CultureInfo.InvariantCulture,
+                    "{0}: {1} кадров, модель {2}, ширина {3} px ({4})",
+                    profile.KindTitle,
+                    pair.Value.Count,
+                    string.IsNullOrWhiteSpace(profile.ColmapCameraModel) ? "—" : profile.ColmapCameraModel,
+                    profile.TargetWidth,
+                    reasons.TryGetValue(pair.Key, out string why) ? why : "определено по пути"));
+            }
+
+            return groups;
+        }
+
+        /// <summary>Контур здания из чертежа плюс его высота, посчитанная по облаку точек.</summary>
+        public sealed class BuildingFootprintInfo
+        {
+            public (double E, double N)[] Points = Array.Empty<(double E, double N)>();
+            public double AreaM2;
+            public double RoofZ;       // верхняя отметка кровли (в единицах модели COLMAP)
+            public double GroundZ;     // отметка земли у здания
+            public double HeightM;     // высота здания в метрах
+            public int Storeys;        // этажность, оценка по 3,0 м на этаж
+        }
+
+        /// <summary>Контуры зданий, по которым строится плита кровли и считается этажность.</summary>
+        public static List<BuildingFootprintInfo> BuildingFootprints { get; } = new List<BuildingFootprintInfo>();
+
+        /// <summary>
+        /// Достаёт контуры зданий из уже загруженного чертежа проекта. Отдельный парсер DXF не нужен:
+        /// в проекте полилинии зданий уже в мировых координатах МСК-25.
+        /// </summary>
+        public static int ExtractBuildingFootprints(UnifiedProjectModel project)
+        {
+            BuildingFootprints.Clear();
+            if (project?.CadEntities == null) return 0;
+
+            foreach (var ent in project.CadEntities)
+            {
+                if (ent.Points == null || ent.Points.Count < 4) continue;
+
+                string layer = (ent.LayerName ?? string.Empty).ToLowerInvariant();
+                bool isBuilding = ent.NetworkType == "Здания и сооружения" ||
+                                  layer.Contains("здан") || layer.Contains("дом") ||
+                                  layer.Contains("строен") || layer.Contains("сооруж");
+                if (!isBuilding) continue;
+                if (layer.Contains("парков") || layer.Contains("размет") || layer.Contains("машин") ||
+                    layer.Contains("границ") || layer.Contains("отступ") || layer.Contains("зоуит")) continue;
+
+                int n = ent.Points.Count;
+                var poly = new List<(double E, double N)>(n + 1);
+                for (int i = 0; i < n; i++) poly.Add((Convert.ToDouble(ent.Points[i].X), Convert.ToDouble(ent.Points[i].Y)));
+
+                // Замыкаем кольцо, если чертёж не замкнул его сам
+                if (Hypot(poly[0].E - poly[n - 1].E, poly[0].N - poly[n - 1].N) > 0.5)
+                    poly.Add(poly[0]);
+
+                double area = FootprintArea(poly);
+                if (area < 15.0 || area > 20000.0) continue;   // отсеиваем мусор и целые кварталы
+
+                BuildingFootprints.Add(new BuildingFootprintInfo { Points = poly.ToArray(), AreaM2 = area });
+            }
+
+            return BuildingFootprints.Count;
+        }
+
+        /// <summary>Высота здания в метрах по точке плана (для 3D-вида). null — если точки нет ни в одном контуре.</summary>
+        public static double? GetBuildingHeightM(double e, double n)
+        {
+            foreach (var fp in BuildingFootprints)
+            {
+                if (fp.HeightM > 0.5 && PointInPolygon(fp.Points, e, n)) return fp.HeightM;
+            }
+            return null;
+        }
+
+        private static double FootprintArea(List<(double E, double N)> ring)
+        {
+            double sum = 0.0;
+            for (int i = 0; i < ring.Count - 1; i++)
+                sum += ring[i].E * ring[i + 1].N - ring[i + 1].E * ring[i].N;
+            return Math.Abs(sum) * 0.5;
+        }
+
+        private static bool PointInPolygon((double E, double N)[] ring, double e, double n)
+        {
+            bool inside = false;
+            for (int i = 0, j = ring.Length - 1; i < ring.Length; j = i++)
+            {
+                if ((ring[i].N > n) != (ring[j].N > n) &&
+                    e < (ring[j].E - ring[i].E) * (n - ring[i].N) / (ring[j].N - ring[i].N) + ring[i].E)
+                    inside = !inside;
+            }
+            return inside;
+        }
+
+        public static DjiXmpTelemetry ReadDjiXmpFromJpeg(string filePath)
+        {            var res = new DjiXmpTelemetry();
+            try
+            {
+                using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                int readLen = (int)Math.Min(131072, fs.Length);
+                byte[] buf = new byte[readLen];
+                int n = fs.Read(buf, 0, readLen);
+                string head = Encoding.Latin1.GetString(buf, 0, n);
+
+                var mYaw = Regex.Match(head, @"GimbalYawDegree\s*=\s*""([+-]?\d+(?:\.\d+)?)""", RegexOptions.IgnoreCase);
+                if (!mYaw.Success)
+                    mYaw = Regex.Match(head, @"FlightYawDegree\s*=\s*""([+-]?\d+(?:\.\d+)?)""", RegexOptions.IgnoreCase);
+
+                var mPitch = Regex.Match(head, @"GimbalPitchDegree\s*=\s*""([+-]?\d+(?:\.\d+)?)""", RegexOptions.IgnoreCase);
+                var mAlt = Regex.Match(head, @"RelativeAltitude\s*=\s*""([+-]?\d+(?:\.\d+)?)""", RegexOptions.IgnoreCase);
+
+                if (mYaw.Success && double.TryParse(mYaw.Groups[1].Value, NumberStyles.Any, CultureInfo.InvariantCulture, out double yaw))
+                {
+                    res.GimbalYawDeg = yaw;
+                    res.HasXmp = true;
+                }
+                if (mPitch.Success && double.TryParse(mPitch.Groups[1].Value, NumberStyles.Any, CultureInfo.InvariantCulture, out double pitch))
+                {
+                    res.GimbalPitchDeg = pitch;
+                    res.HasXmp = true;
+                }
+                if (mAlt.Success && double.TryParse(mAlt.Groups[1].Value, NumberStyles.Any, CultureInfo.InvariantCulture, out double alt) && alt > 5.0)
+                {
+                    res.RelativeAltM = alt;
+                    res.HasXmp = true;
+                }
+            }
+            catch { }
+            return res;
+        }
+
+        public static int ExtractDxfControlPoints(UnifiedProjectModel project)
+        {
+            DxfControlPoints.Clear();
+            foreach (var ent in project.CadEntities)
+            {
+                // Люк, нарисованный точкой с отметкой (слой «люк» / «колод» / «коллек»):
+                // именно из таких точек в чертеже и лежат реальные абсолютные высоты.
+                if (ent.Points.Count == 1)
+                {
+                    string l1 = (ent.LayerName ?? string.Empty).ToLowerInvariant();
+                    if (l1.Contains("люк") || l1.Contains("колод") || l1.Contains("коллек") || l1.Contains("кл"))
+                    {
+                        double z1 = ent.PointZ.Count > 0 ? ent.PointZ[0] : 0.0;
+                        DxfControlPoints.Add(new DxfControlPoint
+                        {
+                            Kind = "Люк",
+                            E = Convert.ToDouble(ent.Points[0].X),
+                            N = Convert.ToDouble(ent.Points[0].Y),
+                            Z = z1
+                        });
+                    }
+                    continue;
+                }
+
+                if (ent.Points.Count < 3) continue;
+                string layerLow = (ent.LayerName ?? string.Empty).ToLowerInvariant();
+                bool isClosed = Hypot(ent.Points.First().X - ent.Points.Last().X, ent.Points.First().Y - ent.Points.Last().Y) < 0.15;
+
+                double minX = ent.Points.Min(p => p.X), maxX = ent.Points.Max(p => p.X);
+                double minY = ent.Points.Min(p => p.Y), maxY = ent.Points.Max(p => p.Y);
+                double w = maxX - minX, h = maxY - minY;
+                double z = ent.PointZ.Count > 0 ? ent.PointZ.Average() : 0.0;
+
+                if (isClosed && w >= 0.40 && w <= 1.25 && h >= 0.40 && h <= 1.25 && Math.Abs(w - h) < 0.30)
+                {
+                    DxfControlPoints.Add(new DxfControlPoint { Kind = "Люк", E = (minX + maxX) * 0.5, N = (minY + maxY) * 0.5, Z = z });
+                    continue;
+                }
+
+                bool isBuilding = ent.NetworkType == "Здания и сооружения" || layerLow.Contains("здан") || layerLow.Contains("дом") || layerLow.Contains("строен");
+                bool isCurb = layerLow.Contains("борд") || layerLow.Contains("бров") || layerLow.Contains("дорог") || layerLow.Contains("проезд") || layerLow.Contains("тротуар");
+
+                if ((isBuilding && isClosed && w >= 4.0 && w <= 120.0 && h >= 4.0 && h <= 120.0) || isCurb)
+                {
+                    int start = isClosed ? 0 : 1;
+                    int limit = ent.Points.Count - 1;
+                    for (int i = start; i < limit; i++)
+                    {
+                        var prev = ent.Points[(i - 1 + ent.Points.Count) % ent.Points.Count];
+                        var curr = ent.Points[i];
+                        var next = ent.Points[(i + 1) % ent.Points.Count];
+
+                        double v1x = prev.X - curr.X, v1y = prev.Y - curr.Y;
+                        double v2x = next.X - curr.X, v2y = next.Y - curr.Y;
+                        double l1 = Hypot(v1x, v1y), l2 = Hypot(v2x, v2y);
+                        if (l1 < 2.0 || l2 < 2.0) continue;
+
+                        double cosAng = Math.Abs((v1x * v2x + v1y * v2y) / (l1 * l2));
+                        if (isBuilding && cosAng < 0.14)
+                            DxfControlPoints.Add(new DxfControlPoint { Kind = "Угол дома", E = curr.X, N = curr.Y, Z = z });
+                        else if (isCurb && cosAng < 0.65 && cosAng > 0.05)
+                            DxfControlPoints.Add(new DxfControlPoint { Kind = "Угол бордюра", E = curr.X, N = curr.Y, Z = z });
+                    }
+                }
+            }
+            return DxfControlPoints.Count;
+        }
+        public static DateTime ReadExifCaptureTime(string filePath)
+        {
+            try
+            {
+                using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                int readLen = (int)Math.Min(131072, fs.Length);
+                byte[] buf = new byte[readLen];
+                int n = fs.Read(buf, 0, readLen);
+                string head = Encoding.Latin1.GetString(buf, 0, n);
+
+                var m = Regex.Match(head, @"(20\d{2}):(0[1-9]|1[0-2]):(0[1-9]|[12]\d|3[01])\s+([01]\d|2[0-3]):([0-5]\d):([0-5]\d)");
+                if (m.Success)
+                {
+                    int yr = int.Parse(m.Groups.Cast<Group>().ElementAt(1).Value, CultureInfo.InvariantCulture);
+                    int mo = int.Parse(m.Groups.Cast<Group>().ElementAt(2).Value, CultureInfo.InvariantCulture);
+                    int dy = int.Parse(m.Groups.Cast<Group>().ElementAt(3).Value, CultureInfo.InvariantCulture);
+                    int hr = int.Parse(m.Groups.Cast<Group>().ElementAt(4).Value, CultureInfo.InvariantCulture);
+                    int mi = int.Parse(m.Groups.Cast<Group>().ElementAt(5).Value, CultureInfo.InvariantCulture);
+                    int sc = int.Parse(m.Groups.Cast<Group>().ElementAt(6).Value, CultureInfo.InvariantCulture);
+                    return new DateTime(yr, mo, dy, hr, mi, sc);
+                }
+            }
+            catch { }
+            return File.GetLastWriteTime(filePath);
+        }
+
+       
+
+        private static FieldMediaItem[] OrderMediaAlongTrack(FieldMediaItem[] items)
+        {
+            if (items.Length <= 2) return items.OrderBy(m => m.FileName, StringComparer.OrdinalIgnoreCase).ToArray();
+            var sorted = items.OrderBy(m => m.FileName, StringComparer.OrdinalIgnoreCase).ToArray();
+            var remaining = new ArrayList(sorted.Skip(1).ToArray());
+            var ordered = new ArrayList { sorted.First() };
+
+            while (remaining.Count > 0)
+            {
+                var last = (FieldMediaItem)ordered[ordered.Count - 1]!;
+                int bestIdx = 0;
+                double bestScore = double.MaxValue;
+                for (int i = 0; i < remaining.Count; i++)
+                {
+                    var cand = (FieldMediaItem)remaining[i]!;
+                    double dist = Hypot(cand.MskX - last.MskX, cand.MskY - last.MskY);
+                    if (dist < bestScore) { bestScore = dist; bestIdx = i; }
+                }
+                ordered.Add(remaining[bestIdx]);
+                remaining.RemoveAt(bestIdx);
+            }
+            return ordered.Cast<FieldMediaItem>().ToArray();
+        }
+
+        public static PhotogrammetryBlock[] BuildBlocksFromPolygon(UnifiedProjectModel project)
+        {
+            PolygonBlocks.Clear();
+            bool onlyDrones = ActiveSourceFilter != "GOPRO";
+            var frames = PreparePolygonFrames(project, onlyDrones, null);
+            if (frames.Length == 0) return PolygonBlocks.ToArray();
+
+            var block = new PhotogrammetryBlock
+            {
+                BlockIndex = 1,
+                Title = onlyDrones
+                    ? $"Единый полигон БПЛА ({frames.Length} уникальных кадров без дубликатов)"
+                    : $"Наземная съёмка GoPro ({frames.Length} уникальных кадров)",
+                StatusText = "Готов к бесшовной сшивке"
+            };
+            block.Frames = frames;
+
+            double minX = frames.Min(m => m.MskX + FieldMediaEngine.GpsOffsetMsk25.ShiftE) - 10.0;
+            double maxX = frames.Max(m => m.MskX + FieldMediaEngine.GpsOffsetMsk25.ShiftE) + 10.0;
+            double minY = frames.Min(m => m.MskY + FieldMediaEngine.GpsOffsetMsk25.ShiftN) - 10.0;
+            double maxY = frames.Max(m => m.MskY + FieldMediaEngine.GpsOffsetMsk25.ShiftN) + 10.0;
+            block.BoundsPolygon = new[] { (minX, minY), (maxX, minY), (maxX, maxY), (minX, maxY) };
+
+
+            
+
+            PolygonBlocks.Add(block);
+            return PolygonBlocks.ToArray();
+        }
+        public static (bool Success, string Message) ReconstructSelectedFramesWholePolygon(
+            IEnumerable frames,
+            string baseWorkDir,
+            ProgressCallback? onProgress = null)
+        {
+            _cancelRequested = false;
+            LoadedMeshTriangles.Clear();
+            string polyDir = Path.Combine(baseWorkDir, $"ortho_seam_{DateTime.Now:HHmmss}");
+            return ReconstructFromMediaList(frames.Cast<FieldMediaItem>().ToArray(), polyDir, onProgress);
+        }
+
+        public static (bool Success, string Message) RunSingleBlock(PhotogrammetryBlock block, string baseWorkDir, ProgressCallback? onProgress = null)
+        {
+            var res = ReconstructSelectedFramesWholePolygon(block.Frames, baseWorkDir, msg =>
+            {
+                block.StatusText = msg;
+                onProgress?.Invoke(msg);
+            });
+            block.IsCompleted = res.Success;
+            block.StatusText = res.Success ? "Готово ✔ (единое бесшовное ортополотно)" : res.Message;
+            return res;
+        }
+
+        public static (int Completed, string Summary) RunNightQueue(string baseWorkDir, ProgressCallback? onProgress = null)
+        {
+            _cancelRequested = false;
+            int done = 0;
+            foreach (var block in PolygonBlocks.Where(b => b.IsQueuedForNight && !b.IsCompleted))
+            {
+                if (_cancelRequested) break;
+                var res = RunSingleBlock(block, baseWorkDir, onProgress);
+                if (res.Success) done++;
+            }
+            return (done, $"Сшивка завершена. Готово полигонов: {done}.");
+        }
+
+        private static bool IsHorizonOrSkyFrame(int width, int height, DjiXmpTelemetry xmp)
+        {
+            if ((double)width / Math.Max(1, height) >= 1.85) return true;
+            if (xmp.HasXmp && xmp.GimbalPitchDeg > -45.0) return true;
+            return false;
+        }
+
+        private static void WriteMskCoordsToColmapDb(string dbPath, Hashtable mskCameras)
+        {
+            // Записываем локальные метры МСК-25 (MskE, MskN, Alt) в столбцы prior_tx, prior_ty, prior_tz таблицы images COLMAP
+            // чтобы spatial_matcher (--SpatialMatching.is_gps 0) связал все параллельные галсы в радиусе 110 метров!
+            try
+            {
+                string pyScript = Path.Combine(Path.GetDirectoryName(dbPath)!, "write_priors.py");
+                var sb = new StringBuilder();
+                sb.AppendLine("import sqlite3");
+                sb.AppendLine($"conn = sqlite3.connect(r'{dbPath}')");
+                sb.AppendLine("cur = conn.cursor()");
+                sb.AppendLine("cols = [r[1] for r in cur.execute('PRAGMA table_info(images)').fetchall()]");
+                sb.AppendLine("priors = {");
+                foreach (DictionaryEntry de in mskCameras)
+                {
+                    if (de.Value is CameraMskMeta m)
+                        sb.AppendLine($"  '{de.Key}': ({m.X.ToString(CultureInfo.InvariantCulture)}, {m.Y.ToString(CultureInfo.InvariantCulture)}, {m.Alt.ToString(CultureInfo.InvariantCulture)}),");
+                }
+                sb.AppendLine("}");
+                sb.AppendLine("if 'prior_tx' in cols:");
+                sb.AppendLine("  for name, (x, y, z) in priors.items():");
+                sb.AppendLine("    cur.execute('UPDATE images SET prior_tx=?, prior_ty=?, prior_tz=? WHERE name=?', (x, y, z, name))");
+                sb.AppendLine("conn.commit()");
+                sb.AppendLine("conn.close()");
+                File.WriteAllText(pyScript, sb.ToString(), Encoding.UTF8);
+
+                // Пробуем стандартный python, либо встроенный python из папки COLMAP
+                string colmapDir = Path.GetDirectoryName(AppSettingsManager.Current.PhotogrammetryExePath) ?? "";
+                string embeddedPy = Path.Combine(colmapDir, "python", "python.exe");
+                string pyExe = File.Exists(embeddedPy) ? embeddedPy : "python";
+                RunProcessSync(pyExe, $"\"{pyScript}\"");
+            }
+            catch { }
+        }
+
+        private static (bool Success, string Message) ReconstructFromMediaList(
+            FieldMediaItem[] frames,
+            string workDir,
+            ProgressCallback? onProgress = null)
+        {
+            string exePath = AppSettingsManager.Current.PhotogrammetryExePath;
+            if (string.IsNullOrWhiteSpace(exePath) || !File.Exists(exePath))
+                return (false, "Не указан путь к COLMAP.bat в Настройках.");
+
+            var existing = frames.Where(m => File.Exists(m.FilePath))
+                .OrderBy(m => ReadExifCaptureTime(m.FilePath))
+                .ToArray();
+            if (existing.Length < 3)
+                return (false, "В полигоне меньше 3 кадров.");
+
+            try
+            {
+                if (Directory.Exists(workDir)) Directory.Delete(workDir, true);
+                string imgDir = Path.Combine(workDir, "images");
+                string sparseDir = Path.Combine(workDir, "sparse");
+                string txtDir = Path.Combine(workDir, "sparse_txt");
+                string dbPath = Path.Combine(workDir, "database.db");
+                Directory.CreateDirectory(imgDir);
+                Directory.CreateDirectory(sparseDir);
+                Directory.CreateDirectory(txtDir);
+
+                onProgress?.Invoke("Чтение телеметрии БПЛА и определение рабочего эшелона высоты...");
+                var preList = new ArrayList();
+                int skippedSky = 0;
+
+                foreach (var item in existing)
+                {
+                    if (_cancelRequested) return (false, "Остановлено.");
+                    var xmp = ReadDjiXmpFromJpeg(item.FilePath);
+
+                    // Ширину и высоту берём из заголовка: раньше здесь декодировался весь
+                    // 12-мегапиксельный кадр только ради проверки соотношения сторон.
+                    int probeW = 0, probeH = 0;
+                    try
+                    {
+                        using var probe = SKCodec.Create(item.FilePath);
+                        if (probe != null) { probeW = probe.Info.Width; probeH = probe.Info.Height; }
+                    }
+                    catch { }
+                    if (probeW <= 0) continue;
+
+                    if (IsHorizonOrSkyFrame(probeW, probeH, xmp))
+                    {
+                        skippedSky++;
+                        continue;
+                    }
+
+                    double cx = item.MskX + FieldMediaEngine.GpsOffsetMsk25.ShiftE;
+                    double cy = item.MskY + FieldMediaEngine.GpsOffsetMsk25.ShiftN;
+                    double alt = xmp.HasXmp ? xmp.RelativeAltM : (item.AltitudeM > 1.0 ? item.AltitudeM : 85.0);
+                    preList.Add((Item: item, Xmp: xmp, Cx: cx, Cy: cy, Alt: alt));
+                }
+
+                var candidates = ((FieldMediaItem Item, DjiXmpTelemetry Xmp, double Cx, double Cy, double Alt)[])preList.ToArray(
+                    typeof((FieldMediaItem Item, DjiXmpTelemetry Xmp, double Cx, double Cy, double Alt)));
+
+                if (candidates.Length < 3)
+                    return (false, $"После отсева косых кадров ({skippedSky} шт.) осталось меньше 3 надир-снимков.");
+
+                var bins = new Hashtable();
+                int bestBin = 0, bestBinCount = 0;
+                foreach (var c in candidates)
+                {
+                    int bin = (int)Math.Round(c.Alt / 5.0);
+                    int cnt = bins.ContainsKey(bin) ? (int)bins[bin]! + 1 : 1;
+                    bins[bin] = cnt;
+                    if (cnt > bestBinCount) { bestBinCount = cnt; bestBin = bin; }
+                }
+                double modalAlt = bestBin * 5.0;
+
+                double toleranceM = 8.0;
+                int inBandCount = candidates.Count(c => Math.Abs(c.Alt - modalAlt) <= toleranceM);
+                double minAllowedAlt = inBandCount >= candidates.Length * 0.65
+                    ? (modalAlt - toleranceM)
+                    : candidates.Select(c => c.Alt).OrderBy(a => a).ElementAt((int)(candidates.Length * 0.15));
+
+                var mskCameras = new Hashtable(StringComparer.OrdinalIgnoreCase);
+                var profileGroups = new Dictionary<CaptureSourceKind, SourceCameraProfile>();
+                int skippedClimb = 0;
+                int skippedPanorama = 0;
+
+                // 1. Отбор кадров и профилей — последовательно и быстро, без декодирования пикселей
+                var selected = new List<(FieldMediaItem Item, DjiXmpTelemetry Xmp, double Cx, double Cy, double Alt, SourceCameraProfile Profile)>();
+                foreach (var cand in candidates)
+                {
+                    if (_cancelRequested) return (false, "Остановлено.");
+                    if (cand.Alt < minAllowedAlt)
+                    {
+                        skippedClimb++;
+                        continue;
+                    }
+
+                    // Профиль определяется по самому файлу: панораму нельзя подавать в сшивку как плоский кадр
+                    var frameProfile = DetectSourceProfile(cand.Item.FilePath, out _);
+                    if (frameProfile.Kind == CaptureSourceKind.Panorama360)
+                    {
+                        skippedPanorama++;
+                        continue;
+                    }
+
+                    selected.Add((cand.Item, cand.Xmp, cand.Cx, cand.Cy, cand.Alt, frameProfile));
+                }
+
+                // 2. Декодирование, уменьшение и перекодирование — параллельно.
+                //    Раньше 220 кадров по 12 Мп обрабатывались строго по одному: это была заметная
+                //    часть времени до старта COLMAP. Потоков немного, чтобы не съесть всю память.
+                var prepared = new (string Name, CameraMskMeta Meta, SourceCameraProfile Profile, bool Ok)[selected.Count];
+                var parallelOptions = new System.Threading.Tasks.ParallelOptions
+                {
+                    MaxDegreeOfParallelism = Math.Max(2, Math.Min(4, Environment.ProcessorCount / 2))
+                };
+                System.Threading.Tasks.Parallel.For(0, selected.Count, parallelOptions, i =>
+                {
+                    var cand = selected[i];
+                    string outName = $"frame_{i + 1:D4}.jpg";
+                    try
+                    {
+                        using var srcBmp = SKBitmap.Decode(cand.Item.FilePath);
+                        if (srcBmp == null) return;
+
+                        int targetW = Math.Min(cand.Profile.TargetWidth, srcBmp.Width);
+                        int targetH = (int)Math.Round(srcBmp.Height * ((double)targetW / srcBmp.Width));
+                        using var resized = srcBmp.Resize(new SKImageInfo(targetW, targetH), SKSamplingOptions.Default);
+                        if (resized == null) return;
+
+                        using (var img = SKImage.FromBitmap(resized))
+                        using (var data = img.Encode(SKEncodedImageFormat.Jpeg, 92))
+                        using (var fs = File.OpenWrite(Path.Combine(imgDir, outName)))
+                            data.SaveTo(fs);
+
+                        prepared[i] = (outName, new CameraMskMeta
+                        {
+                            X = cand.Cx,
+                            Y = cand.Cy,
+                            Alt = cand.Alt,
+                            YawDeg = cand.Xmp.GimbalYawDeg,
+                            HasXmp = cand.Xmp.HasXmp
+                        }, cand.Profile, true);
+                    }
+                    catch { }
+                });
+
+                // 3. Регистрация результатов в порядке номеров кадров
+                foreach (var p in prepared)
+                {
+                    if (!p.Ok) continue;
+                    mskCameras[p.Name] = p.Meta;
+                    profileGroups[p.Profile.Kind] = p.Profile;
+                }
+
+                if (mskCameras.Count < 3)
+                    return (false, $"После отсева кадров взлёта/снижения ({skippedClimb} шт.) осталось меньше 3 кадров.");
+
+                // Смешивать источники с разными объективами в одной сшивке нельзя: bundle adjustment
+                // на общей камере ломается, а рендер ортоплана берёт одну матрицу K на все кадры.
+                if (profileGroups.Count > 1)
+                {
+                    var kinds = string.Join(" + ", profileGroups.Values.Select(p => p.KindTitle));
+                    return (false, $"В полигоне смешаны разные источники: {kinds}. " +
+                                   "Разбейте выезд на отдельные полигоны — у них разная модель объектива и разное разрешение.");
+                }
+
+                var activeProfile = profileGroups.Values.First();
+                onProgress?.Invoke($"Источник: {activeProfile.KindTitle}, модель {activeProfile.ColmapCameraModel}, ширина {activeProfile.TargetWidth} px, кадров {mskCameras.Count}" +
+                                   (skippedPanorama > 0 ? $", панорам отложено: {skippedPanorama}" : string.Empty) + ".");
+
+                onProgress?.Invoke($"COLMAP [1/3]: поиск ключевых точек на {mskCameras.Count} кадрах (модель {activeProfile.ColmapCameraModel})...");
+                var r1 = RunProcessSync(exePath, BuildExtractorArgs(dbPath, imgDir, activeProfile));
+                if (!r1.Ok) return (false, $"Ошибка COLMAP feature_extractor:\n{r1.Log}");
+
+                WriteMskCoordsToColmapDb(dbPath, mskCameras);
+
+                if (_cancelRequested) return (false, "Остановлено.");
+                onProgress?.Invoke($"COLMAP [2/3]: связка кадров (радиус {activeProfile.MatcherDistanceM:0} м)...");
+                var matcherArgs = BuildMatcherArgs(dbPath, activeProfile);
+                var r2 = RunProcessSync(exePath, matcherArgs.Primary);
+                if (!r2.Ok)
+                    r2 = RunProcessSync(exePath, matcherArgs.Fallback);
+                if (!r2.Ok) return (false, $"Ошибка COLMAP matcher:\n{r2.Log}");
+
+                if (_cancelRequested) return (false, "Остановлено.");
+                onProgress?.Invoke("COLMAP [3/3]: уравнивание всех галсов и построение 3D-облака (Bundle Adjustment)...");
+                var r3 = RunProcessSync(exePath, $"mapper --database_path \"{dbPath}\" --image_path \"{imgDir}\" --output_path \"{sparseDir}\"");
+
+                var modelSubDir = Directory.GetDirectories(sparseDir)
+                    .OrderByDescending(d => File.Exists(Path.Combine(d, "images.bin")) ? new FileInfo(Path.Combine(d, "images.bin")).Length : 0)
+                    .FirstOrDefault();
+                if (modelSubDir == null)
+                    return (false, "Модель камер не сформирована.");
+
+                RunProcessSync(exePath, $"model_converter --input_path \"{modelSubDir}\" --output_path \"{txtDir}\" --output_type TXT");
+
+                onProgress?.Invoke("Построение ЦМР и плавное ортотрансформирование без швов (Feather Blending)...");
+                bool baked = RenderTrueOrthoByDemAndMatrices(imgDir, txtDir, mskCameras);
+                string gcpNote = LastGcpUsed > 0
+                    ? $"; привязка по опорным точкам: {LastGcpUsed} (люки/углы/бордюры), ΔE={LastGcpShiftE:F2} м, ΔN={LastGcpShiftN:F2} м, СКО={LastGcpRmsM:F2} м" +
+                      (LastGcpPointsZ > 0 ? $", отметки по люкам: {LastGcpPointsZ}" : string.Empty)
+                    : "; опорные точки не совпали — посадка только по GPS камер";
+                return baked
+                    ? (true, $"Рельефный ортофотоплан МСК-25 сшит из {mskCameras.Count} кадров ({activeProfile.KindTitle}, модель {activeProfile.ColmapCameraModel}; отсеяно косых: {skippedSky}, взлёт/снижение: {skippedClimb}, панорам отложено: {skippedPanorama}{gcpNote}).") : (false, "Не удалось построить ортопроекцию.");
+            }
+            catch (Exception ex)
+            {
+                return (false, $"Ошибка сшивки: {ex.Message}");
+            }
+        }
+
+
+        private sealed class ColmapCamMatrix
+        {
+            public string FileName = string.Empty;
+            public double R00, R01, R02, Tx;
+            public double R10, R11, R12, Ty;
+            public double R20, R21, R22, Tz;
+            public double Cx, Cy, Cz;
+            public double MskE, MskN, Alt;
+            public double CenterE, CenterN, Pad;
+        }
+
+        private static bool RenderTrueOrthoByDemAndMatrices(
+      string imgDir,
+      string txtDir,
+      Hashtable mskCameras)
+        {
+            string imgsFile = Path.Combine(txtDir, "images.txt");
+            string camsFile = Path.Combine(txtDir, "cameras.txt");
+            string ptsFile = Path.Combine(txtDir, "points3D.txt");
+            if (!File.Exists(imgsFile) || !File.Exists(camsFile)) return false;
+
+            double focalPx = 1400.0, camW = 1800.0, camH = 1350.0, cx0 = 900.0, cy0 = 675.0;
+            foreach (var line in File.ReadLines(camsFile))
+            {
+                if (string.IsNullOrWhiteSpace(line) || line.StartsWith("#")) continue;
+                var p = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (p.Length >= 5 &&
+                    double.TryParse(p.ElementAt(2), NumberStyles.Any, CultureInfo.InvariantCulture, out double w) &&
+                    double.TryParse(p.ElementAt(3), NumberStyles.Any, CultureInfo.InvariantCulture, out double h) &&
+                    double.TryParse(p.ElementAt(4), NumberStyles.Any, CultureInfo.InvariantCulture, out double f))
+                {
+                    camW = w; camH = h; focalPx = f;
+                    cx0 = p.Length >= 6 && double.TryParse(p.ElementAt(5), NumberStyles.Any, CultureInfo.InvariantCulture, out double px) ? px : w * 0.5;
+                    cy0 = p.Length >= 7 && double.TryParse(p.ElementAt(6), NumberStyles.Any, CultureInfo.InvariantCulture, out double py) ? py : h * 0.5;
+                    break;
+                }
+            }
+
+            var camList = new ArrayList();
+            var imgLines = File.ReadLines(imgsFile).Where(l => !string.IsNullOrWhiteSpace(l) && !l.StartsWith("#")).ToArray();
+            for (int i = 0; i < imgLines.Length; i += 2)
+            {
+                var p = imgLines.ElementAt(i).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (p.Length >= 10 &&
+                    double.TryParse(p.ElementAt(1), NumberStyles.Any, CultureInfo.InvariantCulture, out double qw) &&
+                    double.TryParse(p.ElementAt(2), NumberStyles.Any, CultureInfo.InvariantCulture, out double qx) &&
+                    double.TryParse(p.ElementAt(3), NumberStyles.Any, CultureInfo.InvariantCulture, out double qy) &&
+                    double.TryParse(p.ElementAt(4), NumberStyles.Any, CultureInfo.InvariantCulture, out double qz) &&
+                    double.TryParse(p.ElementAt(5), NumberStyles.Any, CultureInfo.InvariantCulture, out double tx) &&
+                    double.TryParse(p.ElementAt(6), NumberStyles.Any, CultureInfo.InvariantCulture, out double ty) &&
+                    double.TryParse(p.ElementAt(7), NumberStyles.Any, CultureInfo.InvariantCulture, out double tz))
+                {
+                    string name = Path.GetFileName(p.ElementAt(9));
+                    if (mskCameras[name] is not CameraMskMeta msk) continue;
+
+                    double r00 = 1 - 2 * (qy * qy + qz * qz), r01 = 2 * (qx * qy - qw * qz), r02 = 2 * (qx * qz + qw * qy);
+                    double r10 = 2 * (qx * qy + qw * qz), r11 = 1 - 2 * (qx * qx + qz * qz), r12 = 2 * (qy * qz - qw * qx);
+                    double r20 = 2 * (qx * qz - qw * qy), r21 = 2 * (qy * qz + qw * qx), r22 = 1 - 2 * (qx * qx + qy * qy);
+
+                    double cx = -(r00 * tx + r10 * ty + r20 * tz);
+                    double cy = -(r01 * tx + r11 * ty + r21 * tz);
+                    double cz = -(r02 * tx + r12 * ty + r22 * tz);
+
+                    camList.Add(new ColmapCamMatrix
+                    {
+                        FileName = name,
+                        R00 = r00,
+                        R01 = r01,
+                        R02 = r02,
+                        Tx = tx,
+                        R10 = r10,
+                        R11 = r11,
+                        R12 = r12,
+                        Ty = ty,
+                        R20 = r20,
+                        R21 = r21,
+                        R22 = r22,
+                        Tz = tz,
+                        Cx = cx,
+                        Cy = cy,
+                        Cz = cz,
+                        MskE = msk.X,
+                        MskN = msk.Y,
+                        Alt = msk.Alt
+                    });
+                }
+            }
+
+            var cams = (ColmapCamMatrix[])camList.ToArray(typeof(ColmapCamMatrix));
+            if (cams.Length < 2) return false;
+
+            // Определяем вертикальную ось COLMAP по оптической оси [r20, r21, r22]
+            double optX = cams.Sum(c => c.R20);
+            double optY = cams.Sum(c => c.R21);
+            double optZ = cams.Sum(c => c.R22);
+            int upAxis = (Math.Abs(optY) >= Math.Abs(optX) && Math.Abs(optY) >= Math.Abs(optZ)) ? 1
+                       : (Math.Abs(optZ) >= Math.Abs(optX) ? 2 : 0);
+
+            // Подбираем ориентацию горизонтальных осей (H1, H2) с максимальной корреляцией БЕЗ зеркального отражения
+            double bestMag = -1.0;
+            double scale = 1.0, cosA = 1.0, sinA = 0.0, cMean1 = 0, cMean2 = 0, mMeanE = 0, mMeanN = 0;
+            int bestSign2 = 1;
+
+            foreach (int sign2 in new int[] { 1, -1 })
+            {
+                double H1(ColmapCamMatrix c) => upAxis == 0 ? c.Cy : c.Cx;
+                double H2(ColmapCamMatrix c) => sign2 * (upAxis == 1 ? c.Cz : (upAxis == 2 ? c.Cy : c.Cz));
+
+                double cm1 = cams.Average(H1), cm2 = cams.Average(H2);
+                double me = cams.Average(c => c.MskE), mn = cams.Average(c => c.MskN);
+                double nc = 0, ns = 0, dnSum = 0;
+                foreach (var c in cams)
+                {
+                    double ux = H1(c) - cm1, uy = H2(c) - cm2;
+                    double de = c.MskE - me, dn = c.MskN - mn;
+                    nc += ux * de + uy * dn;
+                    ns += ux * dn - uy * de;
+                    dnSum += ux * ux + uy * uy;
+                }
+                double m = Math.Sqrt(nc * nc + ns * ns);
+                if (m > bestMag && dnSum > 1e-6)
+                {
+                    bestMag = m;
+                    bestSign2 = sign2;
+                    cMean1 = cm1; cMean2 = cm2; mMeanE = me; mMeanN = mn;
+                    scale = Math.Clamp(m / dnSum, 0.05, 500.0);
+                    cosA = nc / m;
+                    sinA = ns / m;
+                }
+            }
+
+            double GetUp(ColmapCamMatrix c) => upAxis == 1 ? c.Cy : (upAxis == 2 ? c.Cz : c.Cx);
+            // Поправка посадки по опорным точкам чертежа. Она обязана учитываться в ОБЕ стороны:
+            // в ColmapToMsk (облако и камеры) и в MskAndUpToColmap (обратная проекция пикселей).
+            // Если поправить только прямую сторону, камеры «смотрят» в старую точку и картинка рвётся полосами.
+            double gcpDx = 0.0, gcpDy = 0.0;
+
+            (double E, double N) ColmapToMsk(double wx, double wy, double wz)
+            {
+                double h1 = upAxis == 0 ? wy : wx;
+                double h2 = bestSign2 * (upAxis == 1 ? wz : (upAxis == 2 ? wy : wz));
+                double ux = h1 - cMean1, uy = h2 - cMean2;
+                return (mMeanE + scale * (ux * cosA - uy * sinA) + gcpDx,
+                        mMeanN + scale * (ux * sinA + uy * cosA) + gcpDy);
+            }
+
+            (double Wx, double Wy, double Wz) MskAndUpToColmap(double e, double n, double upCoord)
+            {
+                e -= gcpDx;
+                n -= gcpDy;
+                double de = (e - mMeanE) / scale, dn = (n - mMeanN) / scale;
+                double h1 = cMean1 + (de * cosA + dn * sinA);
+                double h2 = bestSign2 * (cMean2 + (-de * sinA + dn * cosA));
+                if (upAxis == 1) return (h1, upCoord, h2);
+                if (upAxis == 2) return (h1, h2, upCoord);
+                return (upCoord, h1, h2);
+            }
+
+            // 3. Читаем 3D-точки из points3D.txt COLMAP и отсеиваем выбросы по высоте
+            var pts3D = new ArrayList();
+            double defaultUp = 0.0;
+            foreach (var c in cams)
+            {
+                double optVal = upAxis == 1 ? c.R21 : (upAxis == 2 ? c.R22 : c.R20);
+                double signDown = optVal >= 0 ? 1.0 : -1.0;
+                defaultUp += GetUp(c) + signDown * (c.Alt / scale);
+            }
+            defaultUp /= cams.Length;
+
+            if (File.Exists(ptsFile))
+            {
+                foreach (var line in File.ReadLines(ptsFile))
+                {
+                    if (string.IsNullOrWhiteSpace(line) || line.StartsWith("#")) continue;
+                    var p = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                    if (p.Length >= 4 &&
+                        double.TryParse(p.ElementAt(1), NumberStyles.Any, CultureInfo.InvariantCulture, out double px) &&
+                        double.TryParse(p.ElementAt(2), NumberStyles.Any, CultureInfo.InvariantCulture, out double py) &&
+                        double.TryParse(p.ElementAt(3), NumberStyles.Any, CultureInfo.InvariantCulture, out double pz))
+                    {
+                        var (pe, pn) = ColmapToMsk(px, py, pz);
+                        double pUp = upAxis == 1 ? py : (upAxis == 2 ? pz : px);
+                        pts3D.Add((E: pe, N: pn, Up: pUp));
+                    }
+                }
+            }
+
+            var terrainPts = ((double E, double N, double Up)[])pts3D.ToArray(typeof((double E, double N, double Up)));
+
+            // 3.5 Привязка по опорным точкам чертежа: люк, угол дома, угол бордюра.
+            //     Чертёж в МСК-25, поэтому по набору опорных точек подгоняется подобие:
+            //     сдвиг + поворот + масштаб. По люкам с абсолютной отметкой — ещё и вертикаль
+            //     Z = a·Up + b. Камеры (GPS) остаются только грубой посадкой.
+            double gcpVerticalOffset = 0.0;
+            int gcpUsed = 0, gcpZUsed = 0;
+            double gcpRmsM = 0.0;
+
+            if (DxfControlPoints.Count > 0 && terrainPts.Length > 0)
+            {
+                var resE = new List<double>(256);
+                var resN = new List<double>(256);
+                var zOffsets = new List<double>(64);
+                var matched = new List<(DxfControlPoint Cp, double Re, double Rn)>(256);
+                const double searchD2 = 1600.0;   // точка облака ищется в радиусе 40 м
+
+                foreach (var cp in DxfControlPoints)
+                {
+                    double bestD2 = searchD2;
+                    int bestI = -1;
+                    for (int i = 0; i < terrainPts.Length; i++)
+                    {
+                        double dx = terrainPts[i].E - cp.E, dy = terrainPts[i].N - cp.N;
+                        double d2 = dx * dx + dy * dy;
+                        if (d2 < bestD2) { bestD2 = d2; bestI = i; }
+                    }
+                    if (bestI < 0) continue;
+
+                    double re = terrainPts[bestI].E - cp.E;
+                    double rn = terrainPts[bestI].N - cp.N;
+                    resE.Add(re);
+                    resN.Add(rn);
+                    matched.Add((cp, re, rn));
+                    if (cp.Z > 1.0) zOffsets.Add(cp.Z - scale * terrainPts[bestI].Up);
+                }
+
+                if (resE.Count >= 3)
+                {
+                    resE.Sort();
+                    resN.Sort();
+
+                    // Только сдвиг, по медиане: один промах не должен утащить модель.
+                    // Поворот и масштаб по опорным точкам сознательно не применяются:
+                    // поворот модели без поворота матриц камер рвёт проекцию ортоплана полосами.
+                    gcpDx = -resE[resE.Count / 2];
+                    gcpDy = -resN[resN.Count / 2];
+                    gcpUsed = resE.Count;
+
+                    foreach (var m in matched)
+                    {
+                        m.Cp.UsedForTie = true;
+                        double me = m.Re + gcpDx, mn = m.Rn + gcpDy;
+                        m.Cp.ResidualM = Math.Sqrt(me * me + mn * mn);
+                    }
+
+                    double errSum = 0.0;
+                    for (int i = 0; i < resE.Count; i++)
+                    {
+                        double de = resE[i] + gcpDx;
+                        double dn = resN[i] + gcpDy;
+                        errSum += de * de + dn * dn;
+                    }
+                    gcpRmsM = Math.Sqrt(errSum / resE.Count);
+
+                    if (zOffsets.Count >= 3)
+                    {
+                        zOffsets.Sort();
+                        gcpVerticalOffset = zOffsets[zOffsets.Count / 2];
+                        gcpZUsed = zOffsets.Count;
+                    }
+
+                    for (int i = 0; i < terrainPts.Length; i++)
+                        terrainPts[i] = (terrainPts[i].E + gcpDx, terrainPts[i].N + gcpDy, terrainPts[i].Up);
+                }
+
+                LastGcpUsed = gcpUsed;
+                LastGcpShiftE = gcpDx;
+                LastGcpShiftN = gcpDy;
+                LastGcpVerticalOffset = gcpVerticalOffset;
+                LastGcpPointsZ = gcpZUsed;
+                LastGcpRmsM = gcpRmsM;
+            }
+
+            double minE = double.MaxValue, maxE = double.MinValue, minN = double.MaxValue, maxN = double.MinValue;
+            foreach (var c in cams)
+            {
+                // ColmapToMsk уже содержит поправку по опорным точкам, повторно её не применяем
+                var (ce, cn) = ColmapToMsk(c.Cx, c.Cy, c.Cz);
+                double pad = Math.Max(45.0, c.Alt * 0.75);
+                c.CenterE = ce;
+                c.CenterN = cn;
+                c.Pad = pad;
+                minE = Math.Min(minE, c.CenterE - pad); maxE = Math.Max(maxE, c.CenterE + pad);
+                minN = Math.Min(minN, c.CenterN - pad); maxN = Math.Max(maxN, c.CenterN + pad);
+            }
+            if (maxE <= minE || maxN <= minN) return false;
+
+            int outW = 3800;
+            int outH = Math.Clamp((int)Math.Round(outW * ((maxN - minN) / (maxE - minE))), 1000, 3800);
+            double pxSize = (maxE - minE) / outW;
+
+            // 4. ЦМР из облака точек.
+            //    Раньше на каждый узел сетки перебиралось ВСЁ облако — O(узлы × точки), то есть десятки
+            //    миллиардов операций: отсюда и часы счёта. Теперь точки разложены по бакетам 8 м,
+            //    и узел просматривает только соседние бакеты.
+            //    Строятся две поверхности:
+            //      demGround (DTM, нижний квантиль) — по ней берётся цвет пикселя ортоплана;
+            //      demTop    (DSM, верхний квантиль) — по ней проверяется перекрытие луча камеры.
+            //    Поэтому плоская крыша больше не «проваливается» до земли вокруг дома: внутри контура
+            //    все точки кровельные, и верхний квантиль держит плиту, а не тянет её к земле.
+            int gridStep = 8;
+            int gw = (outW / gridStep) + 2;
+            int gh = (outH / gridStep) + 2;
+            var demGround = new double[gw, gh];
+            var demTop = new double[gw, gh];
+
+            double optSignSum = cams.Sum(c => upAxis == 1 ? c.R21 : (upAxis == 2 ? c.R22 : c.R20));
+            double downDir = optSignSum >= 0 ? 1.0 : -1.0;
+
+            int ptCount = terrainPts.Length;
+            var ptE = new double[ptCount];
+            var ptN = new double[ptCount];
+            var ptU = new double[ptCount];
+            for (int i = 0; i < ptCount; i++)
+            {
+                ptE[i] = terrainPts[i].E;
+                ptN[i] = terrainPts[i].N;
+                ptU[i] = terrainPts[i].Up;
+            }
+
+            const double bucketSize = 8.0;
+            int bCols = Math.Max(1, (int)((maxE - minE) / bucketSize) + 1);
+            int bRows = Math.Max(1, (int)((maxN - minN) / bucketSize) + 1);
+            var buckets = new List<int>[bCols * bRows];
+            for (int i = 0; i < ptCount; i++)
+            {
+                int bx = Math.Clamp((int)((ptE[i] - minE) / bucketSize), 0, bCols - 1);
+                int by = Math.Clamp((int)((ptN[i] - minN) / bucketSize), 0, bRows - 1);
+                int slot = by * bCols + bx;
+                if (buckets[slot] == null) buckets[slot] = new List<int>(24);
+                buckets[slot].Add(i);
+            }
+
+            var radiusLadder = new double[] { 6.0, 14.0, 35.0 };
+
+            void CollectHeights(double e, double n, double radius, List<double> into)
+            {
+                double r2 = radius * radius;
+                int bx0 = Math.Clamp((int)((e - radius - minE) / bucketSize), 0, bCols - 1);
+                int bx1 = Math.Clamp((int)((e + radius - minE) / bucketSize), 0, bCols - 1);
+                int by0 = Math.Clamp((int)((n - radius - minN) / bucketSize), 0, bRows - 1);
+                int by1 = Math.Clamp((int)((n + radius - minN) / bucketSize), 0, bRows - 1);
+                for (int by = by0; by <= by1; by++)
+                {
+                    for (int bx = bx0; bx <= bx1; bx++)
+                    {
+                        var list = buckets[by * bCols + bx];
+                        if (list == null) continue;
+                        for (int t = 0; t < list.Count; t++)
+                        {
+                            int i = list[t];
+                            double dx = ptE[i] - e, dy = ptN[i] - n;
+                            if (dx * dx + dy * dy <= r2) into.Add(ptU[i]);
+                        }
+                    }
+                }
+            }
+
+            double NearestHeight(double e, double n)
+            {
+                double bestD2 = double.MaxValue, bestU = defaultUp;
+                for (int i = 0; i < ptCount; i++)
+                {
+                    double dx = ptE[i] - e, dy = ptN[i] - n;
+                    double d2 = dx * dx + dy * dy;
+                    if (d2 < bestD2) { bestD2 = d2; bestU = ptU[i]; }
+                }
+                return bestU;
+            }
+
+            static double Quantile(List<double> sorted, double q)
+            {
+                if (sorted.Count == 0) return 0.0;
+                int idx = (int)Math.Round(q * (sorted.Count - 1));
+                return sorted[Math.Clamp(idx, 0, sorted.Count - 1)];
+            }
+
+            System.Threading.Tasks.Parallel.For(0, gh, gy =>
+            {
+                var heights = new List<double>(128);
+                double n = maxN - gy * gridStep * pxSize;
+                for (int gx = 0; gx < gw; gx++)
+                {
+                    double e = minE + gx * gridStep * pxSize;
+                    if (ptCount == 0)
+                    {
+                        demGround[gx, gy] = defaultUp;
+                        demTop[gx, gy] = defaultUp;
+                        continue;
+                    }
+
+                    foreach (double radius in radiusLadder)
+                    {
+                        heights.Clear();
+                        CollectHeights(e, n, radius, heights);
+                        if (heights.Count >= 5) break;
+                    }
+
+                    if (heights.Count >= 5)
+                    {
+                        heights.Sort();
+                        demGround[gx, gy] = Quantile(heights, 0.20);
+                        demTop[gx, gy] = Quantile(heights, 0.85);
+                    }
+                    else if (heights.Count > 0)
+                    {
+                        heights.Sort();
+                        demGround[gx, gy] = heights[0];
+                        demTop[gx, gy] = heights[heights.Count - 1];
+                    }
+                    else
+                    {
+                        // Дыра в облаке: берём ближайшую достоверную точку, а не глобальное среднее
+                        // (именно глобальное среднее давало ровные «полки» на произвольной высоте).
+                        double nearest = NearestHeight(e, n);
+                        demGround[gx, gy] = nearest;
+                        demTop[gx, gy] = nearest;
+                    }
+                }
+            });
+
+            // Два прохода сглаживания верхней поверхности: убирают одиночные иглы облака,
+            // уступы кровли при этом сохраняются. Пишем в отдельный буфер, чтобы не было гонки.
+            for (int pass = 0; pass < 2; pass++)
+            {
+                var src = demTop;
+                var dst = new double[gw, gh];
+                System.Threading.Tasks.Parallel.For(0, gh, gy =>
+                {
+                    for (int gx = 0; gx < gw; gx++)
+                    {
+                        int x0 = Math.Max(0, gx - 1), x1 = Math.Min(gw - 1, gx + 1);
+                        int y0 = Math.Max(0, gy - 1), y1 = Math.Min(gh - 1, gy + 1);
+                        dst[gx, gy] = (src[gx, gy] * 4.0 +
+                                       src[x0, gy] + src[x1, gy] +
+                                       src[gx, y0] + src[gx, y1]) / 8.0;
+                    }
+                });
+                demTop = dst;
+            }
+
+            // 4.3 Плита кровли по контурам зданий из чертежа.
+            //     Внутри контура высота берётся не интерполяцией с земли вокруг дома, а как верхняя
+            //     отметка точек, попавших внутрь контура — это и убирает воронку на плоской кровле.
+            //     Одновременно считается высота здания: (кровля − земля) в метрах, и этажность по 3,0 м.
+            if (BuildingFootprints.Count > 0 && ptCount > 0)
+            {
+                foreach (var fp in BuildingFootprints)
+                {
+                    double bMinE = fp.Points.Min(p => p.E), bMaxE = fp.Points.Max(p => p.E);
+                    double bMinN = fp.Points.Min(p => p.N), bMaxN = fp.Points.Max(p => p.N);
+                    if (bMaxE < minE || bMinE > maxE || bMaxN < minN || bMinN > maxN) continue;
+
+                    var insideHeights = new List<double>(256);
+                    for (int i = 0; i < ptCount; i++)
+                    {
+                        if (ptE[i] < bMinE || ptE[i] > bMaxE || ptN[i] < bMinN || ptN[i] > bMaxN) continue;
+                        if (PointInPolygon(fp.Points, ptE[i], ptN[i])) insideHeights.Add(ptU[i]);
+                    }
+                    if (insideHeights.Count < 8) continue;
+
+                    insideHeights.Sort();
+                    fp.RoofZ = Quantile(insideHeights, 0.90);
+                    fp.GroundZ = Quantile(insideHeights, 0.02);
+                    double heightM = Math.Max(2.5, (fp.RoofZ - fp.GroundZ) * scale);
+                    fp.HeightM = heightM;
+                    fp.Storeys = Math.Max(1, (int)Math.Round(heightM / 3.0));
+
+                    int gx0 = Math.Clamp((int)((bMinE - minE) / (gridStep * pxSize)), 0, gw - 1);
+                    int gx1 = Math.Clamp((int)((bMaxE - minE) / (gridStep * pxSize)) + 1, 0, gw - 1);
+                    int gy0 = Math.Clamp((int)((maxN - bMaxN) / (gridStep * pxSize)), 0, gh - 1);
+                    int gy1 = Math.Clamp((int)((maxN - bMinN) / (gridStep * pxSize)) + 1, 0, gh - 1);
+                    for (int gy = gy0; gy <= gy1; gy++)
+                    {
+                        double n = maxN - gy * gridStep * pxSize;
+                        for (int gx = gx0; gx <= gx1; gx++)
+                        {
+                            double e = minE + gx * gridStep * pxSize;
+                            if (!PointInPolygon(fp.Points, e, n)) continue;
+                            demTop[gx, gy] = fp.RoofZ;   // плоская плита: без наклона внутрь двора
+                        }
+                    }
+                }
+            }
+
+            double BilinearUp(double[,] grid, double e, double n)
+            {
+                double fxAll = (e - minE) / (gridStep * pxSize);
+                double fyAll = (maxN - n) / (gridStep * pxSize);
+                int gx0 = Math.Clamp((int)fxAll, 0, gw - 2);
+                int gy0 = Math.Clamp((int)fyAll, 0, gh - 2);
+                double fx = Math.Clamp(fxAll - gx0, 0.0, 1.0);
+                double fy = Math.Clamp(fyAll - gy0, 0.0, 1.0);
+                double zTop = grid[gx0, gy0] * (1.0 - fx) + grid[gx0 + 1, gy0] * fx;
+                double zBot = grid[gx0, gy0 + 1] * (1.0 - fx) + grid[gx0 + 1, gy0 + 1] * fx;
+                return zTop * (1.0 - fy) + zBot * fy;
+            }
+
+            // Высота земли — по ней выбирается цвет пикселя ортоплана
+            double SampleDemUp(double e, double n) => BilinearUp(demGround, e, n);
+
+            // Высота верхней поверхности (крыши, стены) — по ней проверяется видимость луча
+            double SampleDemTop(double e, double n) => BilinearUp(demTop, e, n);
+
+            bool IsRayOccluded(double e, double n, double groundUp, ColmapCamMatrix cam)
+            {
+                double camUp = GetUp(cam);
+                double thresh = 2.5 / Math.Max(0.1, scale);
+                for (int step = 1; step <= 3; step++)
+                {
+                    double t = step * 0.22;
+                    double se = e + (cam.CenterE - e) * t;
+                    double sn = n + (cam.CenterN - n) * t;
+                    double rayUp = groundUp + (camUp - groundUp) * t;
+                    double surfUp = SampleDemTop(se, sn);
+                    double protrusion = downDir > 0 ? (rayUp - surfUp) : (surfUp - rayUp);
+                    if (protrusion > thresh) return true;
+                }
+                return false;
+            }
+
+            var bitmaps = new SKBitmap?[cams.Length];
+            for (int i = 0; i < cams.Length; i++)
+            {
+                string fullPath = Path.Combine(imgDir, cams[i].FileName);
+                if (File.Exists(fullPath))
+                    bitmaps[i] = SKBitmap.Decode(fullPath);
+            }
+
+            // Параллельный рендер пикселей во flat-буфер uint[] без блокировок GDI/Skia
+            var pixelBuf = new uint[outW * outH];
+            System.Threading.Tasks.Parallel.For(0, outH, py =>
+            {
+                double n = maxN - py * pxSize;
+                int rowOffset = py * outW;
+
+                for (int px = 0; px < outW; px++)
+                {
+                    double e = minE + px * pxSize;
+                    double upCoord = SampleDemUp(e, n);
+                    var (wx, wy, wz) = MskAndUpToColmap(e, n, upCoord);
+
+                    int bestCam = -1;
+                    double bestScore = double.MaxValue;
+                    double bestU = 0, bestV = 0;
+
+                    for (int idxC = 0; idxC < cams.Length; idxC++)
+                    {
+                        var bmp = bitmaps[idxC];
+                        if (bmp == null) continue;
+
+                        var cam = cams[idxC];
+                        double dCenter = Hypot(e - cam.CenterE, n - cam.CenterN);
+                        if (dCenter > cam.Pad * 1.45) continue;
+
+                        double xc = cam.R00 * wx + cam.R01 * wy + cam.R02 * wz + cam.Tx;
+                        double yc = cam.R10 * wx + cam.R11 * wy + cam.R12 * wz + cam.Ty;
+                        double zc = cam.R20 * wx + cam.R21 * wy + cam.R22 * wz + cam.Tz;
+                        if (zc <= 0.1) continue;
+
+                        double u = focalPx * (xc / zc) + cx0;
+                        double v = focalPx * (yc / zc) + cy0;
+
+                        double marginX = bmp.Width * 0.05;
+                        double marginY = bmp.Height * 0.05;
+                        if (u >= marginX && u < bmp.Width - marginX - 1 && v >= marginY && v < bmp.Height - marginY - 1)
+                        {
+                            bool occluded = IsRayOccluded(e, n, upCoord, cam);
+                            double distFromCenterPx = Hypot(u - cx0, v - cy0) + (occluded ? 50000.0 : 0.0);
+                            if (distFromCenterPx < bestScore)
+                            {
+                                bestScore = distFromCenterPx;
+                                bestCam = idxC;
+                                bestU = u;
+                                bestV = v;
+                            }
+                        }
+                    }
+
+                    if (bestCam >= 0 && bitmaps[bestCam] != null)
+                    {
+                        var b = bitmaps[bestCam]!;
+                        int u0 = (int)bestU, v0 = (int)bestV;
+                        double du = bestU - u0, dv = bestV - v0;
+                        var c00 = b.GetPixel(u0, v0);
+                        var c10 = b.GetPixel(u0 + 1, v0);
+                        var c01 = b.GetPixel(u0, v0 + 1);
+                        var c11 = b.GetPixel(u0 + 1, v0 + 1);
+
+                        uint rr = (uint)((c00.Red * (1 - du) + c10.Red * du) * (1 - dv) + (c01.Red * (1 - du) + c11.Red * du) * dv);
+                        uint gg = (uint)((c00.Green * (1 - du) + c10.Green * du) * (1 - dv) + (c01.Green * (1 - du) + c11.Green * du) * dv);
+                        uint bb = (uint)((c00.Blue * (1 - du) + c10.Blue * du) * (1 - dv) + (c01.Blue * (1 - du) + c11.Blue * du) * dv);
+                        pixelBuf[rowOffset + px] = (255u << 24) | (bb << 16) | (gg << 8) | rr;
+                    }
+                }
+            });
+
+            var orthoBmp = new SKBitmap(outW, outH, SKColorType.Rgba8888, SKAlphaType.Premul);
+            System.Runtime.InteropServices.Marshal.Copy(Array.ConvertAll(pixelBuf, u => unchecked((int)u)), 0, orthoBmp.GetPixels(), pixelBuf.Length);
+
+            for (int i = 0; i < cams.Length; i++)
+            {
+                string fullPath = Path.Combine(imgDir, cams.ElementAt(i).FileName);
+                if (File.Exists(fullPath))
+                    bitmaps[i] = SKBitmap.Decode(fullPath);
+            }
+
+            
+            orthoBmp.Erase(SKColors.Transparent);
+
+            for (int py = 0; py < outH; py++)
+            {
+                double n = maxN - py * pxSize;
+                for (int px = 0; px < outW; px++)
+                {
+                    double e = minE + px * pxSize;
+                    double upCoord = SampleDemUp(e, n);
+                    var (wx, wy, wz) = MskAndUpToColmap(e, n, upCoord);
+
+                    int bestCam = -1;
+                    double bestScore = double.MaxValue;
+                    double bestU = 0, bestV = 0;
+
+                    for (int idxC = 0; idxC < cams.Length; idxC++)
+                    {
+                        var bmp = bitmaps.ElementAt(idxC);
+                        if (bmp == null) continue;
+
+                        var cam = cams.ElementAt(idxC);
+                        double dCenter = Hypot(e - cam.CenterE, n - cam.CenterN);
+                        if (dCenter > cam.Pad * 1.45) continue;
+
+                        double xc = cam.R00 * wx + cam.R01 * wy + cam.R02 * wz + cam.Tx;
+                        double yc = cam.R10 * wx + cam.R11 * wy + cam.R12 * wz + cam.Ty;
+                        double zc = cam.R20 * wx + cam.R21 * wy + cam.R22 * wz + cam.Tz;
+                        if (zc <= 0.1) continue;
+
+                        double u = focalPx * (xc / zc) + cx0;
+                        double v = focalPx * (yc / zc) + cy0;
+
+                        double marginX = bmp.Width * 0.05;
+                        double marginY = bmp.Height * 0.05;
+                        if (u >= marginX && u < bmp.Width - marginX - 1 && v >= marginY && v < bmp.Height - marginY - 1)
+                        {
+                            // Штрафуем перекрытые стенами/крышами лучи, чтобы земля бралась со снимков без завала
+                            bool occluded = IsRayOccluded(e, n, upCoord, cam);
+                            double distFromCenterPx = Hypot(u - cx0, v - cy0) + (occluded ? 50000.0 : 0.0);
+                            if (distFromCenterPx < bestScore)
+                            {
+                                bestScore = distFromCenterPx;
+                                bestCam = idxC;
+                                bestU = u;
+                                bestV = v;
+                            }
+                        }
+                    }
+
+                    if (bestCam >= 0 && bitmaps.ElementAt(bestCam) != null)
+                    {
+                        var b = bitmaps.ElementAt(bestCam)!;
+                        int u0 = (int)bestU, v0 = (int)bestV;
+                        double du = bestU - u0, dv = bestV - v0;
+                        var c00 = b.GetPixel(u0, v0);
+                        var c10 = b.GetPixel(u0 + 1, v0);
+                        var c01 = b.GetPixel(u0, v0 + 1);
+                        var c11 = b.GetPixel(u0 + 1, v0 + 1);
+
+                        byte rr = (byte)((c00.Red * (1 - du) + c10.Red * du) * (1 - dv) + (c01.Red * (1 - du) + c11.Red * du) * dv);
+                        byte gg = (byte)((c00.Green * (1 - du) + c10.Green * du) * (1 - dv) + (c01.Green * (1 - du) + c11.Green * du) * dv);
+                        byte bb = (byte)((c00.Blue * (1 - du) + c10.Blue * du) * (1 - dv) + (c01.Blue * (1 - du) + c11.Blue * du) * dv);
+                        orthoBmp.SetPixel(px, py, new SKColor(rr, gg, bb, 255));
+                    }
+                }
+            }
+
+
+            string permDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "ExpertNormCAD_ГотовыеОртофото");
+            Directory.CreateDirectory(permDir);
+            string baseName = $"ortho_msk25_{DateTime.Now:yyyyMMdd_HHmmss}";
+            string pngPath = Path.Combine(permDir, $"{baseName}.png");
+
+            using (var img = SKImage.FromBitmap(orthoBmp))
+            using (var data = img.Encode(SKEncodedImageFormat.Png, 95))
+            using (var fs = File.OpenWrite(pngPath))
+                data.SaveTo(fs);
+            string pgwPath = Path.ChangeExtension(pngPath, ".pgw");
+            File.WriteAllLines(pgwPath, new string[]
+            {
+pxSize.ToString(CultureInfo.InvariantCulture), "0.0", "0.0",
+(-pxSize).ToString(CultureInfo.InvariantCulture),
+minE.ToString(CultureInfo.InvariantCulture),
+maxN.ToString(CultureInfo.InvariantCulture)
+            });
+            char q = '"';
+            string tabPath = Path.ChangeExtension(pngPath, ".tab");
+            File.WriteAllLines(tabPath, new string[]
+            {
+"!table", "!version 300", "!charset WindowsCyrillic", "",
+"Definition Table",
+$"  File {q}{baseName}.png{q}",
+$"  Type {q}RASTER{q}",
+$"  ({minE.ToString("F3", CultureInfo.InvariantCulture)},{maxN.ToString("F3", CultureInfo.InvariantCulture)}) (0,0) Label {q}СЗ{q},",
+$"  ({maxE.ToString("F3", CultureInfo.InvariantCulture)},{maxN.ToString("F3", CultureInfo.InvariantCulture)}) ({outW},0) Label {q}СВ{q},",
+$"  ({maxE.ToString("F3", CultureInfo.InvariantCulture)},{minN.ToString("F3", CultureInfo.InvariantCulture)}) ({outW},{outH}) Label {q}ЮВ{q},",
+$"  ({minE.ToString("F3", CultureInfo.InvariantCulture)},{minN.ToString("F3", CultureInfo.InvariantCulture)}) (0,{outH}) Label {q}ЮЗ{q}",
+$"  CoordSys NonEarth Units {q}m{q}",
+$"  Units {q}m{q}"
+            });
+            string dxfPath = Path.ChangeExtension(pngPath, ".dxf");
+            double spanMskE = maxE - minE;
+            double spanMskN = maxN - minN;
+            var dxfLines = new ArrayList
+{
+"0", "SECTION", "2", "HEADER", "9", "$INSUNITS", "70", "6", "0", "ENDSEC",
+"0", "SECTION", "2", "ENTITIES",
+"0", "IMAGE", "8", "Ортофото_БПЛА_МСК25",
+"10", minE.ToString("F4", CultureInfo.InvariantCulture),
+"20", minN.ToString("F4", CultureInfo.InvariantCulture),
+"30", "0.0",
+"11", (spanMskE / outW).ToString("F8", CultureInfo.InvariantCulture),
+"21", "0.0", "31", "0.0",
+"12", "0.0",
+"22", (spanMskN / outH).ToString("F8", CultureInfo.InvariantCulture),
+"32", "0.0",
+"13", outW.ToString(CultureInfo.InvariantCulture),
+"23", outH.ToString(CultureInfo.InvariantCulture),
+"340", "1F", "70", "7",
+"0", "ENDSEC",
+"0", "SECTION", "2", "OBJECTS",
+"0", "IMAGEDEF", "5", "1F",
+"1", $"{baseName}.png",
+"10", outW.ToString(CultureInfo.InvariantCulture),
+"20", outH.ToString(CultureInfo.InvariantCulture),
+"0", "ENDSEC", "0", "EOF"
+};
+            File.WriteAllLines(dxfPath, (string[])dxfLines.ToArray(typeof(string)));
+            var layer = GeoAndRasterEngine.LoadOrthophotoWithWorldFile(pngPath);
+            if (layer != null) BakedOrthophotos.Add(layer);
+            HighResTerrainTexture?.Dispose();
+            HighResTerrainTexture = orthoBmp;
+            TerrainTextureBounds = (minE, maxE, minN, maxN);
+            return true;
+        }
+
+        public static bool BuildRealPhotoTextureFromDxfAndDrones(UnifiedProjectModel project)
+        {
+            return HighResTerrainTexture != null;
+        }
+
+        private static (bool Ok, string Log) RunProcessSync(string exePath, string args)
+        {
+            if (_cancelRequested) return (false, "Остановлено.");
+            var psi = new ProcessStartInfo(exePath, args)
+            {
+                WorkingDirectory = Path.GetDirectoryName(exePath) ?? Environment.CurrentDirectory,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            };
+            using var proc = Process.Start(psi);
+            if (proc == null) return (false, "Не удалось запустить процесс COLMAP.");
+            _activeProcess = proc;
+
+            var logLines = new ArrayList();
+            proc.OutputDataReceived += (_, e) =>
+            {
+                if (!string.IsNullOrEmpty(e.Data))
+                    lock (logLines) { logLines.Add(e.Data); if (logLines.Count > 25) logLines.RemoveAt(0); }
+            };
+            proc.ErrorDataReceived += (_, e) =>
+            {
+                if (!string.IsNullOrEmpty(e.Data))
+                    lock (logLines) { logLines.Add(e.Data); if (logLines.Count > 25) logLines.RemoveAt(0); }
+            };
+
+            proc.BeginOutputReadLine();
+            proc.BeginErrorReadLine();
+            proc.WaitForExit();
+            _activeProcess = null;
+
+            string tail = string.Join("\n", (string[])logLines.ToArray(typeof(string)));
+            if (tail.Length > 450) tail = tail.Substring(tail.Length - 450);
+            return (proc.ExitCode == 0, tail);
+        }
+
+        private static double Hypot(double dx, double dy) => Math.Sqrt(dx * dx + dy * dy);
+    }
+}
