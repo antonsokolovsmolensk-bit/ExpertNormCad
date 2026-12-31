@@ -51,8 +51,18 @@ public static class Hce600GlobalGraphRegression
             AppSettingsManager.Current.Hce600PowerProfile = Hce600PowerProfilePolicy.LaptopSafe;
             var safeFeatureArgs = Hce600BlockStitchEngine.BuildPooledFeatureExtractionArguments(
                 "database.db", "images", 12, 2500);
-            Require(safeFeatureArgs[safeFeatureArgs.ToList().IndexOf("--FeatureExtraction.num_threads") + 1] == "8",
-                "Pooled feature extraction must use the selected Laptop / Safe profile (up to eight threads).");
+            int expectedLaptopThreads = Hce600PowerProfilePolicy.Resolve(
+                Hce600PowerProfilePolicy.LaptopSafe).WorkerThreads;
+            int safeThreadArgIndex = safeFeatureArgs.ToList().IndexOf("--FeatureExtraction.num_threads");
+            Require(safeThreadArgIndex >= 0 &&
+                    safeFeatureArgs[safeThreadArgIndex + 1] == expectedLaptopThreads.ToString(CultureInfo.InvariantCulture) &&
+                    expectedLaptopThreads <= 8,
+                "Pooled feature extraction must use the selected Laptop / Safe profile without exceeding eight workers or the host's available logical processors.");
+            var simulatedLaptop = Hce600PowerProfilePolicy.Resolve(
+                Hce600PowerProfilePolicy.LaptopSafe, logicalProcessorOverride: 12,
+                physicalCoreOverride: 6, vramMbOverride: 0);
+            Require(simulatedLaptop.WorkerThreads == 8,
+                "Laptop / Safe must allow eight workers on a 12-logical-processor host.");
             AppSettingsManager.Current.Hce600PowerProfile = Hce600PowerProfilePolicy.WorkstationMaximum;
             var workstationFeatureArgs = Hce600BlockStitchEngine.BuildPooledFeatureExtractionArguments(
                 "database.db", "images", 12, 2500);
