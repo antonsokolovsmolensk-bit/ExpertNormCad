@@ -2861,3 +2861,6 @@ CI rerun trigger: this documentation-only follow-up commit ensures the exact cor
 
 
 - CI iteration note: the first exact-commit build exposed three syntax issues introduced while editing escaped newline literals in the new settings/OpenMVS/profile code. These were corrected before this package-gated commit; no prerelease was published from the failed attempt. The next Windows CI run is the release gate for the corrected tree.
+
+
+- CI follow-up: the corrected compile reached one remaining legacy Balanced-mode reference in the OpenMVS resolution-status branch. It now uses the resolved Laptop / Safe profile. The package workflow is re-triggered on the exact corrected commit; prior failed attempts remain unpublished.
