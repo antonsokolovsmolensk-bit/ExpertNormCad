@@ -80,6 +80,20 @@ public static class Hce600PowerProfilePolicy
         }
         catch { }
 
+        // AMD/other Windows display drivers may not provide nvidia-smi. Read the
+        // adapter's reported dedicated-memory registry value as a fallback.
+        if (vramMb == 0)
+        {
+            try
+            {
+                const string script = "$v=Get-ChildItem 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Video' -Recurse -ErrorAction SilentlyContinue | ForEach-Object { (Get-ItemProperty $_.PSPath -Name 'HardwareInformation.qwMemorySize' -ErrorAction SilentlyContinue).'HardwareInformation.qwMemorySize' } | Where-Object { $_ -gt 0 }; if ($v) { [math]::Floor(($v | Measure-Object -Maximum).Maximum / 1MB) }";
+                string? memoryText = RunHidden("powershell.exe", "-NoProfile -NonInteractive -Command \"" + script + "\"");
+                if (int.TryParse(memoryText?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int registryVram))
+                    vramMb = Math.Max(vramMb, registryVram);
+            }
+            catch { }
+        }
+
         return new HardwareInfo(logical, physical, vramMb);
     }
 
