@@ -34,18 +34,19 @@ public static class Hce600PooledInputPlyResolver
         {
             Path.Combine(workspace, "openmvs", "scene_dense.ply"),
             Path.Combine(workspace, "openmvs_local", "scene_dense.ply"),
-            Path.Combine(resultsRoot, "ANCHOR_CANDIDATE", "block_" + suffix + "_ANCHOR_CANDIDATE.ply"),
-            Path.Combine(resultsRoot, "OVERVIEW", "block_" + suffix + "_OVERVIEW_ONLY_ТОЛЬКО_ДЛЯ_ОБЗОРНОСТИ.ply"),
-            Path.Combine(readyRoot, "Блок_" + suffix + "_ПОСАДКА_НА_ТОЧКИ.ply"),
-            Path.Combine(readyRoot, "Блок_" + suffix + "_ОБЗОРНЫЙ_ЛОКАЛЬНЫЙ.ply")
+            Path.Combine(resultsRoot, "ANCHOR_CANDIDATE", "block_" + suffix + "_ANCHOR_CANDIDATE.ply")
         };
 
-        foreach (string candidate in orderedCandidates.Take(2))
-            if (IsUsablePly(candidate)) return candidate;
+        foreach (string candidate in orderedCandidates)
+        {
+            if (candidate.EndsWith("_ANCHOR_CANDIDATE.ply", StringComparison.OrdinalIgnoreCase))
+            {
+                if (IsMatchingUnregisteredProduct(candidate, blockKey)) return candidate;
+            }
+            else if (IsUsablePly(candidate)) return candidate;
+        }
 
-        foreach (string candidate in orderedCandidates.Skip(2))
-            if (IsMatchingUnregisteredProduct(candidate, blockKey)) return candidate;
-
+        // Sparse fallback is deliberately the fourth and final source class.
         if (Directory.Exists(workspace))
         {
             foreach (string fallback in Directory.EnumerateFiles(workspace, "sparse_fallback_ply_*.ply",
