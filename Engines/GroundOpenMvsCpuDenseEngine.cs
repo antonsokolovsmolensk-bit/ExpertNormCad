@@ -131,7 +131,8 @@ namespace ExpertNormCAD.Engines
                         ["OpenMVS_Workspace"] = outputDirectory,
                         ["DepthMaps_Preserved"] = existingDepthMaps.ToString(System.Globalization.CultureInfo.InvariantCulture),
                         ["MaxThreads"] = cpuThreads.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                        ["PowerProfile"] = powerProfile.Name,\n                        ["JobObjectCpuLimitPercent"] = powerProfile.CpuLimitPercent.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                        ["PowerProfile"] = powerProfile.Name,
+                        ["JobObjectCpuLimitPercent"] = powerProfile.CpuLimitPercent.ToString(System.Globalization.CultureInfo.InvariantCulture)
                     });
                 if (existingDepthMaps > 0)
                     onProgress?.Invoke($"OpenMVS Resume: сохранено {existingDepthMaps} готовых/частичных depth*.dmap; повторный запуск не очищает openmvs_local.");
