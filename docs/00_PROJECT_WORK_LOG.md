@@ -2837,3 +2837,6 @@ C# RANSAC Sim3 применяется к найденному исходному
 
 
 CI gate: the final acceptance commit must be the exact head tested by both `Unified Windows control build` and `Feature control prerelease`. The current implementation is partial; no release ZIP is approved until the remaining Z-up, corridor/SOR and equipment-profile work is complete.
+
+
+The OpenMVS argument regression now checks the 16-thread upper bound and the strict three-view fusion/filter flags. This commit is the CI candidate; do not package it unless Windows control build and the prerelease workflow both finish successfully on this exact SHA.
