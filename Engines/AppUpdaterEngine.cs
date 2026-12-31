@@ -75,9 +75,16 @@ namespace ExpertNormCAD.Engines
             string informationalVersion = Assembly.GetExecutingAssembly()
                 .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? string.Empty;
             const string marker = "+build.";
+            const string featureMarker = "+feature.";
             int markerIndex = informationalVersion.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+            int markerLength = marker.Length;
+            if (markerIndex < 0)
+            {
+                markerIndex = informationalVersion.IndexOf(featureMarker, StringComparison.OrdinalIgnoreCase);
+                markerLength = featureMarker.Length;
+            }
             if (markerIndex < 0) return 0;
-            string suffix = informationalVersion.Substring(markerIndex + marker.Length);
+            string suffix = informationalVersion.Substring(markerIndex + markerLength);
             int digitCount = 0;
             while (digitCount < suffix.Length && char.IsDigit(suffix[digitCount])) digitCount++;
             return digitCount > 0 && int.TryParse(suffix.Substring(0, digitCount), out int buildNumber)
