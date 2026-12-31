@@ -2834,3 +2834,6 @@ C# RANSAC Sim3 применяется к найденному исходному
 В `GroundOpenMvsCpuDenseEngine` добавлены обязательные параметры `--number-views-fuse 3` и `--filter-point-cloud 1`, включая безопасную повторную попытку. Регрессионная проверка аргументов обновлена.
 
 Работа остаётся незавершённой до реализации и проверки вертикали Z+, коридорной/SOR-фильтрации, трёх профилей оборудования с интерфейсом и соответствующих регрессий. Windows CI для итогового коммита ещё не является подтверждением этих оставшихся требований.
+
+
+CI gate: the final acceptance commit must be the exact head tested by both `Unified Windows control build` and `Feature control prerelease`. The current implementation is partial; no release ZIP is approved until the remaining Z-up, corridor/SOR and equipment-profile work is complete.
