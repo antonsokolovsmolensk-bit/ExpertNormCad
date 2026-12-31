@@ -2745,8 +2745,8 @@ static void TestGroundOpenMvsCpuArguments()
     var level2 = ExpertNormCAD.Engines.GroundOpenMvsCpuDenseEngine.BuildCpuDensifyArguments(
         @"C:\\work\\scene.mvs", 6, ExpertNormCAD.Engines.GroundOpenMvsCpuDenseEngine.DenseAlgorithm.CpuPatchMatch, 2);
     var safeRetryArgs = ExpertNormCAD.Engines.GroundOpenMvsCpuDenseEngine.BuildSafeDensifyRetryArguments(@"C:\\work\\scene.mvs");
-    Require(safeRetryArgs.SequenceEqual(new[] { @"C:\\work\\scene.mvs", "--max-threads", "1", "--resolution-level", "2", "--number-views", "4", "--number-views-fuse", "2" }),
-        "OpenMVS safe retry must use one CPU thread, resolution level 2, four views and two fuse views.");
+    Require(safeRetryArgs.SequenceEqual(new[] { @"C:\\work\\scene.mvs", "--max-threads", "1", "--resolution-level", "2", "--number-views", "4", "--number-views-fuse", "3", "--filter-point-cloud", "1" }),
+        "OpenMVS safe retry must use one CPU thread, resolution level 2, four views, three fuse views and strict point-cloud filtering.");
     int densifyCalls = 0;
     var retryResult = ExpertNormCAD.Engines.GroundOpenMvsCpuDenseEngine.RunDensifyWithSingleSafeRetry(
         level2, @"C:\\work\\scene.mvs", args =>
