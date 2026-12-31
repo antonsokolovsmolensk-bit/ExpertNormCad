@@ -91,32 +91,28 @@ public static class Hce600PooledBlockProductSaver
         if (zoningCameras.Length == 0)
             throw new InvalidDataException("No registered Primary or rejected RTK camera centres are available for surface ownership in block " + blockKey + ".");
 
+        // RTK is a rigid block-registration control, not a point-ownership mask.
+        // Preserve the complete stitched dense cloud; individual REJECT cameras must
+        // never carve the road surface out of an otherwise accepted block.
         string workingDirectory = Path.Combine(resultsRoot, "WORKING", $"block_{number:D4}");
         Directory.CreateDirectory(workingDirectory);
         string workingPly = Path.Combine(workingDirectory, "scene_dense_georef.ply");
+        File.Copy(georeferencedPly, workingPly, overwrite: true);
+        long pointCount = Hce600PlyPointCount.ReadVertexCount(workingPly);
         string overviewPly = Path.Combine(resultsRoot, "OVERVIEW", $"block_{number:D4}_OVERVIEW.ply");
-        var split = Hce600PooledZoneSplitter.Split(georeferencedPly, workingPly, overviewPly,
-            zoningCameras, token, cameraAccuracyOptions.GuardRadiusMeters,
-            globalPrimaryOwners, blockKey, cameraAccuracyOptions.GroundCorridorRadiusMeters);
-        if (split.WorkingPoints > 0 && contributesSurface)
-            addBlockSurfaceProducts(split.WorkingPath, number);
-        string? overviewProductPath = null;
-        if (split.OverviewPoints > 0)
-            overviewProductPath = Hce600PooledOverviewLayer.Save(resultsRoot, split.OverviewPath, number, blockKey,
-                "Точки отнесены к зонам камер, не прошедших индивидуальные допуски 1:500.",
-                "LOCAL_ENH_CAMERA_ZONED_OVERVIEW", georeference.InlierCameraControls,
-                georeference.RmsResidual, georeference.RmsHeightResidual);
+        var split = new Hce600PooledZoneSplitter.Result(workingPly, overviewPly, pointCount, 0);
+        if (pointCount > 0 && contributesSurface)
+            addBlockSurfaceProducts(workingPly, number);
         string catalogRoot = Hce600ReadyPlyCatalog.ResolveObjectResultsRoot(outputRoot);
-        Hce600ReadyPlyCatalog.PublishBlockProducts(catalogRoot, number,
-            split.WorkingPoints > 0 ? split.WorkingPath : null, null, overviewProductPath);
+        Hce600ReadyPlyCatalog.PublishBlockProducts(catalogRoot, number, pointCount > 0 ? workingPly : null, null, null);
         File.WriteAllText(Path.ChangeExtension(workingPly, ".json"),
             System.Text.Json.JsonSerializer.Serialize(new
             {
                 blockKey,
                 layerName = "WORKING",
-                displayLabel = "В геодезических допусках МСК-25",
-                pointCount = split.WorkingPoints,
-                engineeringDtmEligible = contributesSurface && split.WorkingPoints > 0,
+                displayLabel = "Цельный сшитый блок, единая Sim3-посадка МСК-25",
+                pointCount,
+                engineeringDtmEligible = contributesSurface && pointCount > 0,
                 planPassToleranceMeters = georeference.PlanToleranceMeters,
                 heightPassToleranceMeters = georeference.HeightToleranceMeters,
                 planRejectAboveMeters = georeference.PlanRejectToleranceMeters,
@@ -124,14 +120,12 @@ public static class Hce600PooledBlockProductSaver
                 passCameraCount = primaryAccuracy.Count(camera => camera.WithinEngineeringTolerance && !camera.Borderline),
                 warningCameraCount = primaryAccuracy.Count(camera => camera.Borderline),
                 rejectCameraCount = rejectedPrimaryAccuracy.Length,
-                rejectedCameraGuardRadiusMeters = cameraAccuracyOptions.GuardRadiusMeters,
-                groundCorridorRadiusMeters = cameraAccuracyOptions.GroundCorridorRadiusMeters,
-                warningPolicy = "WARN cameras remain in WORKING and must be reviewed in rtk_camera_residuals.csv/.json",
-                cameraAssignment = "nearest registered camera centre in project E/N; OpenMVS does not expose per-point source-camera provenance",
+                rejectedCameraPolicy = "REJECT affects RTK QA only; no dense points or road surface are removed",
+                geometryPolicy = "whole stitched block transformed once by one rigid Sim3",
                 createdUtc = DateTime.UtcNow
             }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }),
             new UTF8Encoding(false));
-        addReport($"  Зональное разделение: WORKING={split.WorkingPoints:N0}; OVERVIEW_ONLY={split.OverviewPoints:N0}; PASS={primaryAccuracy.Count(camera => camera.WithinEngineeringTolerance && !camera.Borderline)}; WARN kept in WORKING={primaryAccuracy.Count(camera => camera.Borderline)}; REJECT cameras guarded={rejectedPrimaryAccuracy.Length}; PASS thresholds ΔEN≤{georeference.PlanToleranceMeters:F3} м, |ΔH|≤{georeference.HeightToleranceMeters:F3} м; reject above ΔEN>{georeference.PlanRejectToleranceMeters:F3} м or |ΔH|>{georeference.HeightRejectToleranceMeters:F3} м.");
+        addReport($"  Цельный блок сохранён без RTK-зонирования: WORKING={pointCount:N0}; PASS={primaryAccuracy.Count(camera => camera.WithinEngineeringTolerance && !camera.Borderline)}; WARN={primaryAccuracy.Count(camera => camera.Borderline)}; REJECT={rejectedPrimaryAccuracy.Length}. RTK REJECT не вырезает точки облака.");
         return split;
     }
 }
