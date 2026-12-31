@@ -2776,10 +2776,10 @@ static void TestGroundOpenMvsCpuArguments()
     bool rejected = false;
     try
     {
-        ExpertNormCAD.Engines.GroundOpenMvsCpuDenseEngine.BuildCpuDensifyArguments("scene.mvs", 9);
+        ExpertNormCAD.Engines.GroundOpenMvsCpuDenseEngine.BuildCpuDensifyArguments("scene.mvs", 17);
     }
     catch (ArgumentOutOfRangeException) { rejected = true; }
-    Require(rejected, "OpenMVS argument builder must reject worker counts above the Balanced-mode ceiling of eight.");
+    Require(rejected, "OpenMVS argument builder must reject worker counts above the supported sixteen-thread ceiling.");
     var sparsePlyExportArgs = Hce600BlockStitchEngine.BuildSparsePlyExportArguments(
         @"C:\\work\\sparse_mapper\\0", @"C:\\work\\sparse_fallback.ply");
     Require(sparsePlyExportArgs.SequenceEqual(new[] { "model_converter", "--input_path",
