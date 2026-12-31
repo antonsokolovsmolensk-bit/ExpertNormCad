@@ -11,9 +11,9 @@ public static class Hce600PowerProfilePolicy
     public const string LaptopSafe = "LaptopSafe";
     public const string WorkstationMaximum = "WorkstationMaximum";
 
-    public sealed record HardwareInfo(int LogicalProcessors, int PhysicalCores, int NvidiaDedicatedVramMb)
+    public sealed record HardwareInfo(int LogicalProcessors, int PhysicalCores, int DedicatedGpuMemoryMb)
     {
-        public bool HasWorkstationGpu => NvidiaDedicatedVramMb >= 6144;
+        public bool HasWorkstationGpu => DedicatedGpuMemoryMb >= 6144;
         public bool MeetsWorkstationThreshold => LogicalProcessors >= 16 && PhysicalCores >= 8 && HasWorkstationGpu;
     }
 
@@ -30,7 +30,7 @@ public static class Hce600PowerProfilePolicy
             : Hardware.Value;
         int logical = Math.Max(1, logicalProcessorOverride ?? detected.LogicalProcessors);
         int physical = Math.Max(1, physicalCoreOverride ?? detected.PhysicalCores);
-        int vram = Math.Max(0, vramMbOverride ?? detected.NvidiaDedicatedVramMb);
+        int vram = Math.Max(0, vramMbOverride ?? detected.DedicatedGpuMemoryMb);
         var actual = new HardwareInfo(logical, physical, vram);
         string selected = string.IsNullOrWhiteSpace(configuredProfile) ? Auto : configuredProfile.Trim();
         if (selected == Auto)
@@ -48,7 +48,7 @@ public static class Hce600PowerProfilePolicy
 
     public static string Describe(EffectiveProfile profile)
         => $"{profile.Name}: CPU ≤{profile.CpuLimitPercent}%, {profile.WorkerThreads} потоков, " +
-           $"{profile.Priority}; GPU VRAM {profile.Hardware.NvidiaDedicatedVramMb / 1024.0:F1} ГБ; " +
+           $"{profile.Priority}; GPU VRAM {profile.Hardware.DedicatedGpuMemoryMb / 1024.0:F1} ГБ; " +
            $"{profile.Hardware.PhysicalCores} физических ядер / {profile.Hardware.LogicalProcessors} логических потоков";
 
     private static HardwareInfo DetectHardware()
