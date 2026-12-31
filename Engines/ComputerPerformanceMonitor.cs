@@ -25,8 +25,7 @@ namespace ExpertNormCAD.Engines
             try
             {
                 if (process.HasExited) return;
-                process.PriorityClass = AppSettingsManager.Current.Hce600BalancedModeEnabled
-                    ? ProcessPriorityClass.Normal : ProcessPriorityClass.BelowNormal;
+                process.PriorityClass = ProcessPriorityClass.Normal;
                 ChildProcesses[process.Id] = process;
                 ApplyChildLimits(process, highLoad: false);
             }
@@ -48,11 +47,12 @@ namespace ExpertNormCAD.Engines
             try
             {
                 if (process.HasExited) { ChildProcesses.TryRemove(process.Id, out _); return; }
-                bool balanced = AppSettingsManager.Current.Hce600BalancedModeEnabled;
-                long mask = Hce600LaptopComputePolicy.GetAffinityMask(Environment.ProcessorCount,
-                    balanced ? false : highLoad, balanced);
-                ProcessPriorityClass priority = balanced ? ProcessPriorityClass.Normal
-                    : highLoad ? ProcessPriorityClass.Idle : ProcessPriorityClass.BelowNormal;
+                var profile = Hce600PowerProfilePolicy.Resolve(AppSettingsManager.Current.Hce600PowerProfile);
+                int allowed = profile.AllowedLogicalProcessors;
+                if (highLoad && profile.Key == Hce600PowerProfilePolicy.LaptopSafe)
+                    allowed = Math.Min(allowed, 3);
+                long mask = allowed >= 63 ? long.MaxValue : (1L << allowed) - 1L;
+                ProcessPriorityClass priority = ProcessPriorityClass.Normal;
                 // The tracked process can be cmd.exe; COLMAP itself may be its descendant.
                 // Re-apply limits to every current descendant, not only the launcher wrapper.
                 int applied = ProcessTreeResourceLimiter.Apply(process, mask, priority);
@@ -92,15 +92,17 @@ namespace ExpertNormCAD.Engines
             _process = Process.GetCurrentProcess();
             CaptureCounters();
             _timer = new Timer(Sample, null, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(3));
-            bool balanced = AppSettingsManager.Current.Hce600BalancedModeEnabled;
+            var profile = Hce600PowerProfilePolicy.Resolve(AppSettingsManager.Current.Hce600PowerProfile);
             SessionBlackBoxLogger.Log("Ресурсы компьютера",
-                $"Мониторинг нагрузки запущен: {_operation}. Профиль: {Hce600LaptopComputePolicy.GetProfileName(balanced)}.",
+                $"Мониторинг нагрузки запущен: {_operation}. Активный профиль: {profile.Name}; потолок CPU ≤{profile.CpuLimitPercent}%.",
                 new System.Collections.Generic.Dictionary<string, string>
                 {
-                    ["Логических_процессоров"] = Environment.ProcessorCount.ToString(CultureInfo.InvariantCulture),
-                    ["Профиль_нагрузки"] = Hce600LaptopComputePolicy.GetProfileName(balanced),
-                    ["COLMAP_потоки_максимум"] = Hce600LaptopComputePolicy.ClampColmapThreads(Environment.ProcessorCount, balanced).ToString(CultureInfo.InvariantCulture),
-                    ["Job_Object_CPU_лимит_процент"] = (Hce600LaptopComputePolicy.GetJobCpuRateLimit(Environment.ProcessorCount, balanced) / 100).ToString(CultureInfo.InvariantCulture),
+                    ["Логических_процессоров"] = profile.Hardware.LogicalProcessors.ToString(CultureInfo.InvariantCulture),
+                    ["Физических_ядер"] = profile.Hardware.PhysicalCores.ToString(CultureInfo.InvariantCulture),
+                    ["GPU_VRAM_МБ"] = profile.Hardware.NvidiaDedicatedVramMb.ToString(CultureInfo.InvariantCulture),
+                    ["Профиль_нагрузки"] = profile.Name,
+                    ["COLMAP_потоки_максимум"] = profile.WorkerThreads.ToString(CultureInfo.InvariantCulture),
+                    ["Job_Object_CPU_лимит_процент"] = profile.CpuLimitPercent.ToString(CultureInfo.InvariantCulture),
                     ["Интервал_сэмплирования_сек"] = "3"
                 });
         }
@@ -123,12 +125,8 @@ namespace ExpertNormCAD.Engines
             }
             catch { }
 
-            int logical = Math.Max(1, Environment.ProcessorCount);
-            bool balanced = AppSettingsManager.Current.Hce600BalancedModeEnabled;
-            int threads = Hce600LaptopComputePolicy.ClampColmapThreads(logical, balanced);
-            string profile = balanced ? "Balanced: до 8 логических CPU, Normal priority, Job Object 60%"
-                : "Laptop Safe: до 6 логических CPU, BelowNormal/Idle priority, Job Object 55%";
-            return $"CPU {logical} логических потоков; профиль {profile}; COLMAP до {threads} рабочих потоков; OpenMVS до {Hce600LaptopComputePolicy.MaxOpenMvsWorkerThreads}; {ram}; {disk}; GPU backend: CPU-only, CUDA отключён.";
+            var profile = Hce600PowerProfilePolicy.Resolve(AppSettingsManager.Current.Hce600PowerProfile);
+            return $"CPU {profile.Hardware.PhysicalCores} физических ядер / {profile.Hardware.LogicalProcessors} логических потоков; профиль {profile.Name}; потолок CPU ≤{profile.CpuLimitPercent}%; COLMAP/OpenMVS до {profile.WorkerThreads} потоков; NVIDIA VRAM {profile.Hardware.NvidiaDedicatedVramMb / 1024.0:F1} ГБ; {ram}; {disk}; GPU compute: CPU-only backend, CUDA отключён.";
         }
 
         public static ComputerPerformanceMonitor Start(string operation, Action<string>? snapshotCallback = null)
@@ -198,15 +196,15 @@ namespace ExpertNormCAD.Engines
                         ram = $"{availableRamGb:F1}/{totalRamGb:F1} ГБ свободно/всего";
                     }
 
-                    bool balancedMode = AppSettingsManager.Current.Hce600BalancedModeEnabled;
+                    var profile = Hce600PowerProfilePolicy.Resolve(AppSettingsManager.Current.Hce600PowerProfile);
                     bool highLoad = !double.IsNaN(systemCpuPct) && IsHighSystemLoad(systemCpuPct, availableRamGb);
                     if (!double.IsNaN(systemCpuPct))
                         ApplyAdaptiveLimits(systemCpuPct, availableRamGb);
-                    int allowedChildCpus = Hce600LaptopComputePolicy.GetAllowedLogicalProcessors(
-                        Environment.ProcessorCount, balancedMode ? false : highLoad, balancedMode);
-                    long childAffinityMask = Hce600LaptopComputePolicy.GetAffinityMask(
-                        Environment.ProcessorCount, balancedMode ? false : highLoad, balancedMode);
-                    string childPriority = balancedMode ? "Normal" : highLoad ? "Idle" : "BelowNormal";
+                    int allowedChildCpus = profile.AllowedLogicalProcessors;
+                    if (highLoad && profile.Key == Hce600PowerProfilePolicy.LaptopSafe)
+                        allowedChildCpus = Math.Min(allowedChildCpus, 3);
+                    long childAffinityMask = allowedChildCpus >= 63 ? long.MaxValue : (1L << allowedChildCpus) - 1L;
+                    string childPriority = "Normal";
 
                     SessionBlackBoxLogger.Log("Ресурсы компьютера",
                         $"Снимок нагрузки: {_operation}.",
@@ -221,18 +219,21 @@ namespace ExpertNormCAD.Engines
                             ["ОЗУ_процесса_private_МБ"] = (_process.PrivateMemorySize64 / 1048576.0).ToString("F0", CultureInfo.InvariantCulture),
                             ["Потоки_процесса"] = _process.Threads.Count.ToString(CultureInfo.InvariantCulture),
                             ["Логических_процессоров"] = Environment.ProcessorCount.ToString(CultureInfo.InvariantCulture),
-                            ["Профиль_нагрузки"] = Hce600LaptopComputePolicy.GetProfileName(balancedMode),
-                            ["Сбалансированный_режим_включён"] = balancedMode.ToString(),
+                            ["Профиль_нагрузки"] = profile.Name,
+                            ["Профиль_ключ"] = profile.Key,
+                            ["Потолок_CPU_процент"] = profile.CpuLimitPercent.ToString(CultureInfo.InvariantCulture),
+                            ["COLMAP_OpenMVS_потоки_лимит"] = profile.WorkerThreads.ToString(CultureInfo.InvariantCulture),
                             ["Системная_нагрузка_высокая"] = highLoad.ToString(),
                             ["Дочерние_CPU_affinity_лимит"] = allowedChildCpus.ToString(CultureInfo.InvariantCulture),
                             ["Дочерние_CPU_affinity_mask"] = "0x" + childAffinityMask.ToString("X", CultureInfo.InvariantCulture),
                             ["Дочерние_процессы_priority"] = childPriority,
-                            ["Job_Object_CPU_лимит_процент"] = (Hce600LaptopComputePolicy.GetJobCpuRateLimit(Environment.ProcessorCount, balancedMode) / 100).ToString(CultureInfo.InvariantCulture),
+                            ["Job_Object_CPU_лимит_процент"] = profile.CpuLimitPercent.ToString(CultureInfo.InvariantCulture),
                             ["Адаптивное_ограничение_дочерних_процессов"] =
-                                Hce600LaptopComputePolicy.DescribeAdaptiveLimits(Environment.ProcessorCount, highLoad, balancedMode)
+                                $"{profile.Name}: CPU ≤{profile.CpuLimitPercent}%, {profile.WorkerThreads} потоков; " +
+                                (highLoad && profile.Key == Hce600PowerProfilePolicy.LaptopSafe ? "высокая нагрузка: affinity снижена до 3 CPU" : "адаптивное ограничение не требуется")
                         });
 
-                    _snapshotCallback?.Invoke($"CPU системы {systemCpu}; CPU ExpertNormCAD {processCpuPct:F1}%; RAM {ram}; память процесса {_process.WorkingSet64 / 1048576.0:F0} МБ; COLMAP/OpenMVS CPU-only.");
+                    _snapshotCallback?.Invoke($"Профиль {profile.Name}, потолок CPU ≤{profile.CpuLimitPercent}%; CPU системы {systemCpu}; CPU ExpertNormCAD {processCpuPct:F1}%; RAM {ram}; память процесса {_process.WorkingSet64 / 1048576.0:F0} МБ; {profile.WorkerThreads} рабочих потоков; GPU compute CPU-only.");
                     _lastProcessCpu = processCpu;
                     _lastSampleTicks = nowTicks;
                 }
