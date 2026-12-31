@@ -2843,3 +2843,5 @@ The OpenMVS argument regression now checks the 16-thread upper bound and the str
 
 
 Исправление после CI №3785: падение было вызвано устаревшим exact-match ожиданием для `BuildSelectedBlockDensifyArguments`. Теперь регрессия требует одновременно Level 1, 2 потока, `--number-views-fuse 3` и `--filter-point-cloud 1`; старые ограничения не сняты. Сообщение о safe retry исправлено с 2 на 3 fuse views. Требуется повторный полный Windows CI на новом SHA.
+
+CI rerun trigger: this documentation-only follow-up commit ensures the exact corrected source/test state is evaluated by the Windows control build and control prerelease workflows.
