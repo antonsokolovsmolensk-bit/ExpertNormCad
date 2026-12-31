@@ -10637,3 +10637,6 @@ C# RANSAC Sim3 применяется к найденному исходному
 - Pooled input PLY lookup is constrained to the requested order: `openmvs/scene_dense.ply` → `openmvs_local/scene_dense.ply` → matching `ANCHOR_CANDIDATE` → `sparse_fallback_ply_*.ply`.
 - OpenMVS dense arguments now request three-view fusion and strict point-cloud filtering (`--number-views-fuse 3 --filter-point-cloud 1`), including the single conservative retry.
 - Remaining acceptance work: enforce Z-up on every exported PLY, implement trajectory corridor/height/SOR filtering, complete persistent Laptop/Workstation/Auto equipment profiles and UI, and add/execute the full Windows regression suite. These items are not yet considered complete.
+
+
+31.12.2026 — уточнение регрессии OpenMVS: выбранный блок сохраняет Level 1 и лимит 2 потока; ожидаемые `--number-views-fuse 3` и `--filter-point-cloud 1` проверяются отдельно как дополнительные параметры. Текст сообщения безопасного повтора синхронизирован с тремя fuse views. Это исправляет устаревшее точное сравнение аргументов, не ослабляя проверку параметров.

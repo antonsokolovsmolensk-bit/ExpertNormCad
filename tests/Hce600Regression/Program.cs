@@ -2740,8 +2740,9 @@ static void TestGroundOpenMvsCpuArguments()
 {
     var args = Hce600SelectedBlockRunner.BuildSelectedBlockDensifyArguments(
         @"C:\\work\\scene.mvs", 2);
-    Require(args.SequenceEqual(new[] { @"C:\\work\\scene.mvs", "--max-threads", "2", "--resolution-level", "1" }),
-        "CPU OpenMVS arguments must preserve the pinned OpenMVS default Level 1 for backward compatibility and retain the two-thread limit.");
+    Require(args.SequenceEqual(new[] { @"C:\\work\\scene.mvs", "--max-threads", "2", "--resolution-level", "1",
+            "--number-views-fuse", "3", "--filter-point-cloud", "1" }),
+        "Selected-block CPU OpenMVS must preserve the pinned Level 1 and two-thread limit while enabling three-view fusion and strict point-cloud filtering.");
     var level2 = ExpertNormCAD.Engines.GroundOpenMvsCpuDenseEngine.BuildCpuDensifyArguments(
         @"C:\\work\\scene.mvs", 6, ExpertNormCAD.Engines.GroundOpenMvsCpuDenseEngine.DenseAlgorithm.CpuPatchMatch, 2);
     var safeRetryArgs = ExpertNormCAD.Engines.GroundOpenMvsCpuDenseEngine.BuildSafeDensifyRetryArguments(@"C:\\work\\scene.mvs");

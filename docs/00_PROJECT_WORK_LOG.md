@@ -2840,3 +2840,6 @@ CI gate: the final acceptance commit must be the exact head tested by both `Unif
 
 
 The OpenMVS argument regression now checks the 16-thread upper bound and the strict three-view fusion/filter flags. This commit is the CI candidate; do not package it unless Windows control build and the prerelease workflow both finish successfully on this exact SHA.
+
+
+Исправление после CI №3785: падение было вызвано устаревшим exact-match ожиданием для `BuildSelectedBlockDensifyArguments`. Теперь регрессия требует одновременно Level 1, 2 потока, `--number-views-fuse 3` и `--filter-point-cloud 1`; старые ограничения не сняты. Сообщение о safe retry исправлено с 2 на 3 fuse views. Требуется повторный полный Windows CI на новом SHA.

@@ -146,7 +146,7 @@ namespace ExpertNormCAD.Engines
                     densifyAttempt++;
                     bool safeRetry = densifyAttempt == 2;
                     if (safeRetry)
-                        onProgress?.Invoke("DensifyPointCloud завершился с ошибкой. Одна безопасная попытка: 1 поток, 4 views / 2 fuse; готовые depth*.dmap сохраняются.");
+                        onProgress?.Invoke("DensifyPointCloud завершился с ошибкой. Одна безопасная попытка: 1 поток, 4 views / 3 fuse; готовые depth*.dmap сохраняются.");
                     return RunStage(densifyExe, arguments, outputDirectory,
                         Path.Combine(logDirectory, safeRetry ? "densify-point-cloud-safe-retry.log" : "densify-point-cloud.log"),
                         cancellationToken,
