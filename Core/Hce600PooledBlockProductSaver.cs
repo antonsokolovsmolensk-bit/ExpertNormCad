@@ -87,9 +87,8 @@ public static class Hce600PooledBlockProductSaver
                 row.HeightResidualMeters ?? double.MaxValue,
                 false, false, false))
             .ToArray();
-        var zoningCameras = primaryAccuracy.Concat(rejectedPrimaryAccuracy).ToArray();
-        if (zoningCameras.Length == 0)
-            throw new InvalidDataException("No registered Primary or rejected RTK camera centres are available for surface ownership in block " + blockKey + ".");
+        // Camera residuals are QA metadata only. They are deliberately not a prerequisite
+        // for preserving/publishing the already georeferenced whole-block dense cloud.
 
         // RTK is a rigid block-registration control, not a point-ownership mask.
         // Preserve the complete stitched dense cloud; individual REJECT cameras must
