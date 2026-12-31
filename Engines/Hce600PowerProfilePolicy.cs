@@ -73,7 +73,7 @@ public static class Hce600PowerProfilePolicy
             string? gpuText = RunHidden("nvidia-smi.exe", "--query-gpu=memory.total --format=csv,noheader,nounits");
             if (!string.IsNullOrWhiteSpace(gpuText))
             {
-                foreach (string line in gpuText.Split(new[] { '\\r', '\\n' }, StringSplitOptions.RemoveEmptyEntries))
+                foreach (string line in gpuText.Split(new[] { (char)13, (char)10 }, StringSplitOptions.RemoveEmptyEntries))
                     if (int.TryParse(line.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int value))
                         vramMb = Math.Max(vramMb, value);
             }
