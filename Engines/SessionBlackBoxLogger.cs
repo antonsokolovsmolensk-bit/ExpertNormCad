@@ -63,10 +63,28 @@ namespace ExpertNormCAD.Engines
             }
 
             string buildStamp = "unknown";
+            string informationalVersion = "unknown";
+            string buildNumber = "0";
             try
             {
-                buildStamp = File.GetLastWriteTime(
-                    System.Reflection.Assembly.GetExecutingAssembly().Location).ToString("dd.MM.yyyy HH:mm");
+                var assembly = System.Reflection.Assembly.GetExecutingAssembly();
+                informationalVersion = assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+                    .OfType<System.Reflection.AssemblyInformationalVersionAttribute>()
+                    .FirstOrDefault()?.InformationalVersion ?? assembly.GetName().Version?.ToString(3) ?? "unknown";
+                int marker = informationalVersion.IndexOf("+feature.", StringComparison.OrdinalIgnoreCase);
+                int markerLength = 9;
+                if (marker < 0)
+                {
+                    marker = informationalVersion.IndexOf("+build.", StringComparison.OrdinalIgnoreCase);
+                    markerLength = 7;
+                }
+                if (marker >= 0)
+                {
+                    string suffix = informationalVersion.Substring(marker + markerLength);
+                    string digits = new string(suffix.TakeWhile(char.IsDigit).ToArray());
+                    if (digits.Length > 0) buildNumber = digits;
+                }
+                buildStamp = informationalVersion;
             }
             catch { }
 
@@ -75,6 +93,8 @@ namespace ExpertNormCAD.Engines
                 ["ОС"] = Environment.OSVersion.ToString(),
                 ["Ядер_ЦП"] = Environment.ProcessorCount.ToString(),
                 ["Сборка"] = buildStamp,
+                ["Версия_InformationalVersion"] = informationalVersion,
+                ["Номер_контрольной_сборки"] = buildNumber,
                 ["Парсер_ИГИ"] = "v3 (таблицы выработок + проза E/φ/c/Rc + R0)",
                 ["Папка"] = AppDomain.CurrentDomain.BaseDirectory
             });
@@ -206,6 +226,30 @@ namespace ExpertNormCAD.Engines
             return targetFilePath;
         }
 
+        private static string GetBuildIdentity()
+        {
+            try
+            {
+                var assembly = System.Reflection.Assembly.GetExecutingAssembly();
+                string version = assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+                    .OfType<System.Reflection.AssemblyInformationalVersionAttribute>()
+                    .FirstOrDefault()?.InformationalVersion ?? assembly.GetName().Version?.ToString(3) ?? "unknown";
+                int marker = version.IndexOf("+feature.", StringComparison.OrdinalIgnoreCase);
+                int markerLength = 9;
+                string label = "контрольная сборка";
+                if (marker < 0)
+                {
+                    marker = version.IndexOf("+build.", StringComparison.OrdinalIgnoreCase);
+                    markerLength = 7;
+                    label = "сборка";
+                }
+                if (marker >= 0)
+                    return $"v{version[..marker]} · {label} №{version.Substring(marker + markerLength).TakeWhile(char.IsDigit).Aggregate("", (a, b) => a + b)}";
+                return $"v{version}";
+            }
+            catch { return "версия неизвестна"; }
+        }
+
         public static string ExportMarkdownForAI(
             string outputFolder,
             Dictionary<string, string>? currentProjectState = null,
@@ -228,7 +272,9 @@ namespace ExpertNormCAD.Engines
             catch { }
 
             var sb = new StringBuilder();
-            sb.AppendLine("# ПОЛНЫЙ ДИАГНОСТИЧЕСКИЙ ОТЧЁТ «ЧЁРНЫЙ ЯЩИК» (ExpertNormCAD)");
+            string buildIdentity = GetBuildIdentity();
+            sb.AppendLine($"# ПОЛНЫЙ ДИАГНОСТИЧЕСКИЙ ОТЧЁТ «ЧЁРНЫЙ ЯЩИК» (ExpertNormCAD) — {buildIdentity}");
+            sb.AppendLine($"- **Сборка приложения:** {buildIdentity}");
             sb.AppendLine($"- **Время старта сессии:** {_sessionStart:dd.MM.yyyy HH:mm:ss}");
             sb.AppendLine($"- **Время выгрузки:** {DateTime.Now:dd.MM.yyyy HH:mm:ss} (длительность работы: {(DateTime.Now - _sessionStart).TotalMinutes:F1} мин.)");
             sb.AppendLine($"- **Пиковое потребление ОЗУ:** {(list.Count > 0 ? list.Max(x => x.MemoryMb) : 0):F0} МБ");
