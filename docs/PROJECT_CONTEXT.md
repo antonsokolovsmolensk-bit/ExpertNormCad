@@ -10651,3 +10651,6 @@ Control-build identity is taken from `AssemblyInformationalVersion` (`+feature.N
 ### Follow-up clarification — GPU detection and RAM safeguard
 
 Auto profile detection also checks the Windows display-adapter registry's reported dedicated-memory value when nvidia-smi is unavailable, so non-NVIDIA discrete adapters can qualify where their driver exposes HardwareInformation.qwMemorySize. This remains driver-dependent and must be confirmed on the target workstation. In Workstation / Maximum, the adaptive resource monitor reduces child-process affinity to at most 8 logical CPUs only when available physical RAM falls below 3 GiB; high CPU utilization alone does not throttle the workstation profile. The existing 2,000,000-point viewer budget is retained.
+
+
+- CI #3823 diagnostic: application compilation and COLMAP/OpenMVS startup smoke checks passed; the HCE600 regression failed because its pooled Laptop / Safe assertion hard-coded 8 workers. The engine correctly clamps to the smaller of the profile ceiling (8) and the host's logical processor count; the hosted runner exposes fewer than 8. The regression now compares against the resolved host-specific budget and separately verifies the 8-worker Laptop ceiling using deterministic 12-logical/6-physical-core test hardware. No package was published.
