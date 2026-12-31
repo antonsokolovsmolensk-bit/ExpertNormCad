@@ -25,7 +25,9 @@ public static class Hce600PowerProfilePolicy
     public static EffectiveProfile Resolve(string? configuredProfile, int? logicalProcessorOverride = null,
         int? physicalCoreOverride = null, int? vramMbOverride = null)
     {
-        HardwareInfo detected = Hardware.Value;
+        HardwareInfo detected = logicalProcessorOverride.HasValue && physicalCoreOverride.HasValue && vramMbOverride.HasValue
+            ? new HardwareInfo(logicalProcessorOverride.Value, physicalCoreOverride.Value, vramMbOverride.Value)
+            : Hardware.Value;
         int logical = Math.Max(1, logicalProcessorOverride ?? detected.LogicalProcessors);
         int physical = Math.Max(1, physicalCoreOverride ?? detected.PhysicalCores);
         int vram = Math.Max(0, vramMbOverride ?? detected.NvidiaDedicatedVramMb);
