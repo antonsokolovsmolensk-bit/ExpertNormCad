@@ -1774,3 +1774,6 @@ GPU detection additionally falls back to the Windows display-adapter registry va
 
 
 Control prerelease publication for this change is gated on successful Windows CI for the exact branch HEAD. The package's informational version suffix, release tag number, application title and FullLog identity must all use the same feature workflow run number.
+
+
+- CI #3823 diagnostic: application compilation and COLMAP/OpenMVS startup smoke checks passed; the HCE600 regression failed because its pooled Laptop / Safe assertion hard-coded 8 workers. The engine correctly clamps to the smaller of the profile ceiling (8) and the host's logical processor count; the hosted runner exposes fewer than 8. The regression now compares against the resolved host-specific budget and separately verifies the 8-worker Laptop ceiling using deterministic 12-logical/6-physical-core test hardware. No package was published.
