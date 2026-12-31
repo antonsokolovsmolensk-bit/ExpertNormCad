@@ -139,8 +139,8 @@ namespace ExpertNormCAD.Engines
 
                 int effectiveResolutionLevel = ResolveDensifyResolutionLevel(resolutionLevel, laptopSafeMode);
                 var densifyArgs = BuildCpuDensifyArguments(scenePath, cpuThreads, algorithm, effectiveResolutionLevel);
-                if (balancedMode && effectiveResolutionLevel == 2)
-                    onProgress?.Invoke("Balanced: DensifyPointCloud --resolution-level 2 (quarter resolution), CPU-only.");
+                if (laptopSafeMode && effectiveResolutionLevel == 2)
+                    onProgress?.Invoke("Ноутбук / Щадящий: DensifyPointCloud --resolution-level 2 (quarter resolution), CPU-only.");
 
                 int densifyAttempt = 0;
                 var densify = RunDensifyWithSingleSafeRetry(densifyArgs, scenePath, arguments =>
