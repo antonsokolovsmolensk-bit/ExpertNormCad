@@ -35,11 +35,17 @@
                           Content="Использовать общий pooled-планировщик (450–500 кадров, ярусы H ≈ 3 м)"
                           Foreground="#FDE68A" FontWeight="SemiBold"
                           ToolTip="Создаёт отдельную очередь HCE600_Stitch_Pooled; legacy queue-state.json не изменяется. При повторном запуске сверяет pooled-манифест и продолжает только безопасно подтверждённые блоки."/>
-                <CheckBox x:Name="ChkHce600BalancedMode" IsChecked="False" Margin="0,8,0,0"
-                          Content="⚡ Сбалансированный режим (до 8 логических CPU, Normal priority, Job Object 60%)"
-                          Foreground="#FDE68A" FontWeight="SemiBold"
-                          ToolTip="Не включён по умолчанию. Увеличивает параллелизм COLMAP до 8 логических CPU, устанавливает Normal priority и ограничивает дерево процессов 60% общей мощности CPU через Windows Job Object. Если Job Object не удаётся назначить всему дереву процессов, операция останавливается. Температурная защита не гарантируется."
-                          Checked="ChkHce600BalancedMode_Changed" Unchecked="ChkHce600BalancedMode_Changed"/>
+                <StackPanel Orientation="Horizontal" Margin="0,8,0,0" VerticalAlignment="Center">
+                    <TextBlock Text="Профиль мощности оборудования:" Foreground="#FDE68A" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                    <ComboBox x:Name="CmbHce600PowerProfile" Width="470"
+                              SelectionChanged="CmbHce600PowerProfile_SelectionChanged"
+                              ToolTip="Авто выбирает рабочую станцию при наличии NVIDIA GPU с 6 ГБ VRAM и не менее 8 физических / 16 логических CPU. Иначе используется щадящий профиль ноутбука.">
+                        <ComboBoxItem Content="Авто (определять по видеокарте и числу ядер)" Tag="Auto"/>
+                        <ComboBoxItem Content="Ноутбук / Щадящий (CPU ≤ 60%, интегрированная графика)" Tag="LaptopSafe"/>
+                        <ComboBoxItem Content="Рабочая станция / Максимальный (CPU 85–90%, дискретная GPU)" Tag="WorkstationMaximum"/>
+                    </ComboBox>
+                </StackPanel>
+                <TextBlock x:Name="TxtHce600PowerProfileStatus" Margin="0,4,0,0" Foreground="#93C5FD" TextWrapping="Wrap"/>
                 <CheckBox x:Name="ChkHce600MaximumCrossImageTaskGraph" IsChecked="False" Margin="0,8,0,0"
                           Content="Максимальный граф межзадачных связей (все пары без прореживания — для мощных ПК)"
                           Foreground="#FCA5A5" FontWeight="SemiBold"
