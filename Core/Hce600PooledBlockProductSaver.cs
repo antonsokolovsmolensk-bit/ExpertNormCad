@@ -98,7 +98,7 @@ public static class Hce600PooledBlockProductSaver
         Directory.CreateDirectory(workingDirectory);
         string workingPly = Path.Combine(workingDirectory, "scene_dense_georef.ply");
         File.Copy(georeferencedPly, workingPly, overwrite: true);
-        long pointCount = Hce600PlyPointCount.ReadVertexCount(workingPly);
+        long pointCount = PlyPointCloudReader.Load(workingPly, maximumDisplayPoints: 1).VertexCount;
         string overviewPly = Path.Combine(resultsRoot, "OVERVIEW", $"block_{number:D4}_OVERVIEW.ply");
         var split = new Hce600PooledZoneSplitter.Result(workingPly, overviewPly, pointCount, 0);
         if (pointCount > 0 && contributesSurface)
