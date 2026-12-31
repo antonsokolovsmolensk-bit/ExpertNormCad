@@ -49,8 +49,8 @@ namespace ExpertNormCAD.Engines
                 if (process.HasExited) { ChildProcesses.TryRemove(process.Id, out _); return; }
                 var profile = Hce600PowerProfilePolicy.Resolve(AppSettingsManager.Current.Hce600PowerProfile);
                 int allowed = profile.AllowedLogicalProcessors;
-                if (highLoad && profile.Key == Hce600PowerProfilePolicy.LaptopSafe)
-                    allowed = Math.Min(allowed, 3);
+                if (highLoad)
+                    allowed = Math.Min(allowed, profile.Key == Hce600PowerProfilePolicy.LaptopSafe ? 3 : 8);
                 long mask = allowed >= 63 ? long.MaxValue : (1L << allowed) - 1L;
                 ProcessPriorityClass priority = ProcessPriorityClass.Normal;
                 // The tracked process can be cmd.exe; COLMAP itself may be its descendant.
@@ -71,7 +71,10 @@ namespace ExpertNormCAD.Engines
 
         private static void ApplyAdaptiveLimits(double systemCpuPct, double availableRamGb)
         {
-            bool highLoad = IsHighSystemLoad(systemCpuPct, availableRamGb);
+            var profile = Hce600PowerProfilePolicy.Resolve(AppSettingsManager.Current.Hce600PowerProfile);
+            bool highLoad = profile.Key == Hce600PowerProfilePolicy.LaptopSafe
+                ? IsHighSystemLoad(systemCpuPct, availableRamGb)
+                : (!double.IsNaN(availableRamGb) && availableRamGb < 3.0);
             foreach (var pair in ChildProcesses.ToArray())
                 ApplyChildLimits(pair.Value, highLoad);
         }
@@ -197,12 +200,15 @@ namespace ExpertNormCAD.Engines
                     }
 
                     var profile = Hce600PowerProfilePolicy.Resolve(AppSettingsManager.Current.Hce600PowerProfile);
-                    bool highLoad = !double.IsNaN(systemCpuPct) && IsHighSystemLoad(systemCpuPct, availableRamGb);
+                    bool highLoad = profile.Key == Hce600PowerProfilePolicy.LaptopSafe
+                        ? (!double.IsNaN(systemCpuPct) && IsHighSystemLoad(systemCpuPct, availableRamGb))
+                        : (!double.IsNaN(availableRamGb) && availableRamGb < 3.0);
                     if (!double.IsNaN(systemCpuPct))
                         ApplyAdaptiveLimits(systemCpuPct, availableRamGb);
                     int allowedChildCpus = profile.AllowedLogicalProcessors;
-                    if (highLoad && profile.Key == Hce600PowerProfilePolicy.LaptopSafe)
-                        allowedChildCpus = Math.Min(allowedChildCpus, 3);
+                    if (highLoad)
+                        allowedChildCpus = Math.Min(allowedChildCpus,
+                            profile.Key == Hce600PowerProfilePolicy.LaptopSafe ? 3 : 8);
                     long childAffinityMask = allowedChildCpus >= 63 ? long.MaxValue : (1L << allowedChildCpus) - 1L;
                     string childPriority = "Normal";
 
