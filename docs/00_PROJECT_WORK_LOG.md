@@ -2858,3 +2858,6 @@ CI rerun trigger: this documentation-only follow-up commit ensures the exact cor
 
 
 - Follow-up hardening: dedicated GPU memory detection now falls back to the Windows display-adapter registry when nvidia-smi is unavailable. Workstation mode retains its CPU budget under high CPU load, but if free RAM falls below 3 GiB the resource monitor reduces child affinity to at most 8 logical CPUs. Existing viewer budget remains 2,000,000 points.
+
+
+- CI iteration note: the first exact-commit build exposed three syntax issues introduced while editing escaped newline literals in the new settings/OpenMVS/profile code. These were corrected before this package-gated commit; no prerelease was published from the failed attempt. The next Windows CI run is the release gate for the corrected tree.
